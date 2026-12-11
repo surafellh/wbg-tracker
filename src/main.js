@@ -1127,7 +1127,7 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
     return `<label class="wchip small" title="Weight points, 1 to ${n}. The app converts them to a share of 100 across the plan${key}">⚖ <select id="t-pts-${t.id}" data-f="pts" aria-label="Weight points">${Array.from({ length: n }, (_, k) => `<option value="${k + 1}" ${pts === k + 1 ? "selected" : ""}>${k + 1}</option>`).join("")}</select>/${n} <b>${pc}</b></label>`;
   }
   function goalChip(u, t){
-    if (!strategyOn(u) || t.kind === "KPI / OKR" || t.parent) return "";
+    if (!(strategyOn(u) || unitOf(u).type === "Business unit") || t.kind === "KPI / OKR" || t.parent) return "";   // function units listed in STRATEGY_UNITS, and every business unit
     const can = !!me && canEdit(u) && !isAll(), wcan = can && canSetWeight(rawRole()), n = weightScale(), cur = pillarOf(t.goal);
     if (!can) return cur ? `<span class="pill s-prog" title="${esc(pillarName(cur))}">Pillar ${esc(PILLARS.find(p => p.id === cur).no)}</span>` : '<span class="pill s-none" title="Not linked to a strategic pillar">No pillar</span>';
     const opts = PILLARS.map(p => `<option value="${p.id}" ${cur === p.id ? "selected" : ""}>${p.no} \u00b7 ${esc(p.name)}</option>`).join("");

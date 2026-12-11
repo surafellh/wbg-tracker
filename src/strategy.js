@@ -26,7 +26,7 @@ export const GOALS = PILLARS.flatMap(p => p.goals.map(([id, name]) => ({ id, nam
 export const goalName = id => (anyGoal(id) || {}).name || "";
 export const pillarName = id => { const p = PILLARS.find(x => x.id === id); return p ? `${p.no} \u00b7 ${p.name}` : ""; };
 export const pillarOf = id => { if (/^P[1-7]$/.test(id || "")) return id; const g = anyGoal(id); return g ? g.pillar : ""; };
-// Units that link activities to the strategy. Block 1: the Group Strategy Office. Later blocks add all functions, then business units.
+// Units that link activities to the strategy. Block 1: the Group Strategy Office. Business units are included by type in main.js (goalChip), so only function units need listing here.
 export const STRATEGY_UNITS = ["group-strategy-office", "cto", "hrm", "group-ia-ba", "corporate-marketing", "pmo", "csco"];
 export const strategyOn = u => STRATEGY_UNITS.includes(u);
 // The monthly strategy review covers every unit that reports (the DCEO follow-up plan only mirrors business-unit tasks)
