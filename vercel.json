@@ -1,6 +1,7 @@
 {
   "rewrites": [
-    { "source": "/planning", "destination": "https://wbg-planning.vercel.app/planning/" },
-    { "source": "/planning/:path*", "destination": "https://wbg-planning.vercel.app/planning/:path*" }
+    { "source": "/planning", "destination": "https://wbg-planning.vercel.app/planning/today" },
+    { "source": "/planning/", "destination": "https://wbg-planning.vercel.app/planning/today" },
+    { "source": "/planning/:path+", "destination": "https://wbg-planning.vercel.app/planning/:path+" }
   ]
 }
