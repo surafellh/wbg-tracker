@@ -1,9 +1,10 @@
-// Cash flow. Seven tabs: Summary, Weekly plan (the weekly statement), Collections & payments and Bank (the two daily sheets),
+// Cash flow. Eight tabs: Summary, 13-week (the rolling statement), Weekly plan (the weekly statement), Collections & payments and Bank (the two daily sheets),
 // Reconcile, Forecast (plan against actual, by type, monthly forecast lines) and Setup.
 // Shown to Group Finance only (and the super admin who looks after the app).
 import { cashView, cashWrite } from "./access.js";
 import { createWeek } from "./cashweek.js";
 import { createDay } from "./cashday.js";
+import { createThirteen } from "./cash13.js";
 import { createSheet } from "./cashsheet.js";
 import { SECTIONS, PLAN_SECTIONS, PRIORITIES, CURRENCIES, bucketCode, BUCKET_TEXT, FIN_UNITS_FALLBACK, impliedDate, num, sum, addDays, addMonths, monthOf, keyOf, periods, periodLabel, periodEnd, isOpenAt, etb, bankAt, bankDays, position, funding, timeline, byType, planByMonth, HORIZON, MONTHS } from "./cashcalc.js";
 
@@ -12,7 +13,7 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 const SHORT = { "wagwago-electric": "Wagwago Trading", trucksload: "TrucksLoad", geez: "Geez", "niyat-consultancy": "Niyat", "wanza-logistics": "Wanza" };
 const FULL = { "wagwago-electric": "Wagwago Trading (Electric and Corporate)" };
 const PRI_RANK = { High: 0, Normal: 1, Low: 2 };
-const TABS = [["summary", "Summary"], ["week", "Weekly plan"], ["coll", "Collections & payments"], ["bank", "Bank"], ["recon", "Reconcile"], ["forecast", "Forecast"], ["setup", "Setup"]];
+const TABS = [["summary", "Summary"], ["t13", "13-week"], ["week", "Weekly plan"], ["coll", "Collections & payments"], ["bank", "Bank"], ["recon", "Reconcile"], ["forecast", "Forecast"], ["setup", "Setup"]];
 const serialToIso = (v) => { if (v === "" || v == null) return ""; if (typeof v === "number") return new Date(Math.round((v - 25569) * 864e5)).toISOString().slice(0, 10); const s = String(v).trim(); const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[0] : ""; };
 const bucketOf = (v) => { const x = parseInt(String(v).trim(), 10); return x === 1 || x === 11 ? 1 : x === 2 || x === 22 ? 2 : x === 3 || x === 33 ? 3 : 0; };
 
@@ -135,7 +136,7 @@ export function createCash(c) {
     if (!canSee()) return `<div class="cf"><div class="empty"><b>Cash flow</b>Cash flow is shown to Group Finance only.</div></div>`;
     subscribe();
     const nav = `<div class="cf-nav"><div class="cf-tabs">${TABS.map((t) => `<button class="cf-tab${S.view === t[0] ? " on" : ""}" data-cf="view" data-v="${t[0]}">${t[1]}</button>`).join("")}</div></div>`;
-    const body = { summary: renderSummary, week: () => W.renderWeek(), coll: () => K.renderColl(), bank: () => D.renderBank(), recon: () => W.renderReconcile(), forecast: renderForecast, setup: renderSetup }[S.view]();
+    const body = { summary: renderSummary, t13: () => T.renderThirteen(), week: () => W.renderWeek(), coll: () => K.renderColl(), bank: () => D.renderBank(), recon: () => W.renderReconcile(), forecast: renderForecast, setup: renderSetup }[S.view]();
     return `<div class="cf">${dayBar()}${undoBar()}${nav}${S.loaded < 3 ? `<div class="small muted cf-pad">Loading…</div>` : ""}${body}</div>`;
   }
 
@@ -432,6 +433,7 @@ export function createCash(c) {
   }
   async function onAction(el) {
     const x = el.dataset.cf, id = el.dataset.id, m = S.m, it = id ? S.items.find((q) => q.id === id) : null;
+    if (x && x.startsWith("t-")) { await T.onAction(el); return; }
     if (x && x.startsWith("w-")) { await W.onAction(el); return; }
     if (x && x.startsWith("d-")) { await D.onAction(el); return; }
     if (x && x.startsWith("k-")) { await K.onAction(el); return; }
@@ -547,6 +549,7 @@ export function createCash(c) {
   }
   function onControl(el) {
     const k = el.dataset.cfc;
+    if (k && k.startsWith("t13")) { T.onControl(el); c.render(); return; }
     if (k === "asOf" || k === "day") { if (el.value) { setDay(el.value); return; } } else if (k === "scope") S.scope = el.value; else if (k === "pfrom") S.pf.from = el.value; else if (k === "wk") { if (el.value) S.wk = weekStartOf(el.value); } else if (k === "rpfrom") S.rp.from = el.value;
     c.render();
   }
@@ -598,6 +601,6 @@ export function createCash(c) {
   }
 
   const hh = { S, c, esc, A, plain, money, scopeUnits, writableUnits, allUnits, canWrite, unitSel, stat, chip, viewOf, effBank, realBank, knownBanks, lastBank, ushort, uname, typeHint, typeOptions, typeByCode, field, v, unitOpts, itemRow, logRow, run, drawModal, closeModal, setDay, fx, menu, usdWarn, draftOf, draftCount, sumExpr, syncLine, typesEff, summaryPdf };
-  const W = createWeek(hh), D = createDay(hh), K = createSheet(hh);
+  const W = createWeek(hh), D = createDay(hh), K = createSheet(hh), T = createThirteen(hh);
   return { renderCash, subscribe, canSee };
 }

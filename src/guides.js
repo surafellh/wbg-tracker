@@ -908,6 +908,20 @@ export const GUIDES = [
     go: [["Cash flow", "cashflow"]],
   },
   {
+    id: "cash-13week", g: "cf", pages: ["cashflow"], title: "The 13-week rolling cash flow",
+    kw: "13 week rolling cash flow forecast buffer shortfall funding need roll forward unpaid history download excel consolidated",
+    intro: "The 13-week page is the rolling statement finance used to keep in a workbook. It is worked out from the open lines, the daily log and the bank reports, so nothing is typed twice. Week 1 is the week (Monday to Sunday) of the day chosen at the top, so the table moves forward by itself.",
+    steps: [
+      "Open **Cash flow**, then **13-week**. Pick a unit, or leave all business units for the consolidated view.",
+      "**Wk 1** is cash already collected and paid this week (from the daily log) plus what is still expected. Weeks 2 to 13 are the open lines by their dates. Weeks before week 1 are history: what really moved, closing on the bank balance.",
+      "A line that was due earlier and is still unpaid or uncollected **rolls into week 1** automatically, and only the part not yet recorded rolls. The note above the table says how much rolled.",
+      "The **minimum cash buffer** is a share of each week's opening balance (10% to start) or a fixed amount. Change it next to the unit. **Status** shows SHORTFALL when the closing balance is below the buffer; the key figures show the lowest cash, the week, and the peak funding need.",
+      "Long-term collections (code 3) are left out, as in the workbook. Tick **Include long-term collections** to add them. Related parties and other types you untick under **What is counted** on the Summary are left out here too.",
+      "**Download Excel** gives one sheet per business unit and a consolidated sheet in the workbook layout, with formulas.",
+    ],
+    go: [["Cash flow", "cashflow"]],
+  },
+  {
     id: "cash-week", g: "cf", pages: ["cashflow"], title: "The weekly plan, as your cash flow statement",
     kw: "weekly plan week monday saturday statement plan actual variance next week unplanned payment download excel pdf",
     intro: "The Weekly plan page is the weekly cash flow statement: Plan, Actual, Variance, % and the plan for next week. A week runs Monday to Saturday. It is for reading only: the plan comes from Collections & payments, and the actual fills in as cash is recorded each day.",
