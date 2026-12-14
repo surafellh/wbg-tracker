@@ -8,7 +8,7 @@ import { createData, configError, planFromRow, EVIDENCE, fileType, IS_TEST_ENV, 
 import { startGate } from "./gate.js";
 import { wavg, ptsOf, hasPts, weightsOf, weightScale, watchMin, canSetWeight, canSeeWeight, weightSee } from "./weights.js";
 import { groupTasks, rollupOf, rolledPlan, leafPlan, leafTasks, parentChoices, weightOf } from "./rollup.js";
-import { ROLES, ROLE_LABEL, ROLE_HELP, baseRole, isAdmin, unitMember, unitLead, deptOk, canUndo, canFeedback, canReplyFeedback, canEditDepartments, roleText, canDecide, STAGE_LABEL, matrixOn, fullEdit, canSave, canDiscuss, decidesAny, isSuper, canAdminAny, canAdminPeople, canAdminSettings, canAdminBackups } from "./access.js";
+import { ROLES, ROLE_LABEL, ROLE_HELP, baseRole, isAdmin, unitMember, unitLead, deptOk, canUndo, canFeedback, canReplyFeedback, canEditDepartments, roleText, canDecide, STAGE_LABEL, matrixOn, fullEdit, canSave, canDiscuss, decidesAny, isSuper, canAdminAny, canAdminPeople, canAdminSettings, canAdminBackups, activityAll } from "./access.js";
 import { assess, actions as ceoActions, letter as ceoLetter, INTERNAL, fmtD, addDaysIso } from "./ceoaction.js";
 import { createHelp } from "./help.js";
 import { GUIDES_VERSION } from "./guides.js";
@@ -1420,7 +1420,8 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
     if (!db) return `<div class="panel"><div class="empty"><b>No activity to show</b>The shared store is not available in this view.</div></div>`;
     if (!state.actLoaded) return `<div class="panel"><div class="empty"><b>Loading activity…</b></div></div>`;
     if (state.actErr) return `<div class="banner warn">Could not load the activity log (${esc(state.actErr)}). Reload the page to try again.</div>`;
-    const f = state.actFilter, all = state.activity;
+    const seeAll = activityAll(me), mine = u => seeAll || u === me.unit;
+    const f = state.actFilter, all = seeAll ? state.activity : state.activity.filter(a => a.unit === me.unit && a.action !== "user");
     const people = [...new Set(all.map(a => a.by))];
     const tmw = thisMonday(), aw = state.actWeek || tmw, wkOf = a => weekStartOf((a.ts || "").slice(0, 10));
     const weeks = [...new Set([tmw, ...all.map(wkOf)])].sort().reverse();
@@ -1436,18 +1437,18 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
       <td class="small">${a.week ? esc(weekLabel(a.week)) : "–"}</td>
       <td><span class="pill s-none">${esc(actionLabel(a.action))}</span></td>
       <td class="small">${esc(a.summary)}${undoBtn(a)}${(a.details || []).length ? `<details><summary class="muted">${a.details.length} detail${a.details.length > 1 ? "s" : ""}</summary><ul style="margin:6px 0 0;padding-left:18px">${a.details.map(x => `<li>${esc(x)}</li>`).join("")}</ul></details>` : ""}</td></tr>`).join("");
-    return `<div class="banner info">Every save, import and department change is recorded with the person who made it. Task rows also show who last changed them under All tasks.</div>
+    return `<div class="banner info">Every save, import and department change is recorded with the person who made it. ${seeAll ? "" : `You see the activity of ${esc(unitName(me.unit))} only. `}Task rows also show who last changed them under All tasks.</div>
     <div class="seg" role="tablist" aria-label="Activity view" style="margin-bottom:14px"><button type="button" role="tab" data-acttab="log" aria-selected="${state.actTab !== "who"}">Activity log</button><button type="button" role="tab" data-acttab="who" aria-selected="${state.actTab === "who"}">Who is updating</button></div>
     ${state.actTab === "who" ? `<div class="grid2" style="margin-bottom:16px">
       <div class="panel"><div class="panel-head"><h2>Who is updating</h2><span class="muted small">Last 30 days</span></div>
         ${sumRows ? `<div class="scroll"><table><thead><tr><th>Person</th><th>Updates</th><th>Units</th><th>Last active</th></tr></thead><tbody>${sumRows}</tbody></table></div>` : `<div class="empty"><b>No updates yet</b>Saves and imports appear here.</div>`}</div>
-      <div class="panel"><div class="panel-head"><h2>Not updated this week</h2></div><div class="asks">${(() => { const ids = state.units.filter(u => { const p = state.plans[u.id]; return !(p && p.updatedAt && p.updatedBy); }).map(u => u.name); return ids.length ? `<p class="small muted" style="margin:6px 0">No saved update by a person for ${esc(weekLabel(state.week))}:</p><div class="chipset">${ids.map(n => `<span class="tag">${esc(n)}</span>`).join("")}</div>` : `<div class="empty" style="padding:20px 0"><b>Every unit has an update</b></div>`; })()}</div></div>
+      <div class="panel"><div class="panel-head"><h2>Not updated this week</h2></div><div class="asks">${(() => { const ids = state.units.filter(u => mine(u.id)).filter(u => { const p = state.plans[u.id]; return !(p && p.updatedAt && p.updatedBy); }).map(u => u.name); return ids.length ? `<p class="small muted" style="margin:6px 0">No saved update by a person for ${esc(weekLabel(state.week))}:</p><div class="chipset">${ids.map(n => `<span class="tag">${esc(n)}</span>`).join("")}</div>` : `<div class="empty" style="padding:20px 0"><b>Every unit has an update</b></div>`; })()}</div></div>
     </div>` : ""}
     ${state.actTab === "who" ? "" : `
     <div class="panel">
       <div class="panel-head"><h2>Activity log</h2><div class="toolbar">
         <select id="aWeek" aria-label="Week">${weeks.map(w => `<option value="${w}" ${w === aw ? "selected" : ""}>${w === tmw ? "This week · " : ""}${esc(weekLabel(w))}</option>`).join("")}</select>
-        <select id="aUnit" aria-label="Filter by unit"><option value="">All units</option>${sortedUnits().map(u => `<option value="${esc(u.id)}" ${f.unit === u.id ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select>
+        <select id="aUnit" aria-label="Filter by unit">${seeAll ? `<option value="">All units</option>` : ""}${sortedUnits().filter(u => mine(u.id)).map(u => `<option value="${esc(u.id)}" ${f.unit === u.id ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select>
         <select id="aWho" aria-label="Filter by person"><option value="">Everyone</option>${people.map(id => `<option value="${id || "__sys__"}" ${f.who === (id || "__sys__") ? "selected" : ""}>${id ? esc(nameOf(id) || "User " + id.slice(-4)) : "System"}</option>`).join("")}</select>
         <select id="aAct" aria-label="Filter by action"><option value="">All actions</option>${ACTIONS.map(a => `<option value="${a}" ${f.action === a ? "selected" : ""}>${actionLabel(a)}</option>`).join("")}</select>
         <span class="muted small">${list.length} entries</span>${downloads ? `<button class="btn" id="actXlsx">Excel</button>` : ""}</div></div>
@@ -1456,7 +1457,7 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
   }
   async function exportActivityXlsx(){
     if (!libsReady("xlsx")) return;
-    const rows = [["When (UTC)","Who","Unit","Week","Action","Summary","Details"], ...state.activity.map(a => [a.ts, a.by ? (nameOf(a.by) || a.by) : "System", a.unit ? unitName(a.unit) : "", a.week || "", actionLabel(a.action), a.summary || "", (a.details || []).join("\n")])];
+    const rows = [["When (UTC)","Who","Unit","Week","Action","Summary","Details"], ...state.activity.filter(a => activityAll(me) || (a.unit === me.unit && a.action !== "user")).map(a => [a.ts, a.by ? (nameOf(a.by) || a.by) : "System", a.unit ? unitName(a.unit) : "", a.week || "", actionLabel(a.action), a.summary || "", (a.details || []).join("\n")])];
     const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, sheetFromRows(rows, [22,24,30,14,18,50,80]), "Activity");
     await writeXlsx(wb, "Wagwago weekly tracking activity log.xlsx", "Activity log saved");
   }
