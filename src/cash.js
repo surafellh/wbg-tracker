@@ -1,9 +1,10 @@
-// Cash flow. Seven tabs: Summary, Weekly plan (the weekly statement), Collections & payments and Bank (the two daily sheets),
+// Cash flow. Eight tabs: Summary, 13-week (the rolling statement), Weekly plan (the weekly statement), Collections & payments and Bank (the two daily sheets),
 // Reconcile, Forecast (plan against actual, by type, monthly forecast lines) and Setup.
 // Shown to Group Finance only (and the super admin who looks after the app).
 import { cashView, cashWrite } from "./access.js";
 import { createWeek } from "./cashweek.js";
 import { createDay } from "./cashday.js";
+import { createThirteen } from "./cash13.js";
 import { createSheet } from "./cashsheet.js";
 import { SECTIONS, PLAN_SECTIONS, PRIORITIES, CURRENCIES, bucketCode, BUCKET_TEXT, FIN_UNITS_FALLBACK, impliedDate, num, sum, addDays, addMonths, monthOf, keyOf, periods, periodLabel, periodEnd, isOpenAt, etb, bankAt, bankDays, position, funding, timeline, byType, planByMonth, HORIZON, MONTHS } from "./cashcalc.js";
 
@@ -12,7 +13,7 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 const SHORT = { "wagwago-electric": "Wagwago Trading", trucksload: "TrucksLoad", geez: "Geez", "niyat-consultancy": "Niyat", "wanza-logistics": "Wanza" };
 const FULL = { "wagwago-electric": "Wagwago Trading (Electric and Corporate)" };
 const PRI_RANK = { High: 0, Normal: 1, Low: 2 };
-const TABS = [["summary", "Summary"], ["week", "Weekly plan"], ["coll", "Collections & payments"], ["bank", "Bank"], ["recon", "Reconcile"], ["forecast", "Forecast"], ["setup", "Setup"]];
+const TABS = [["summary", "Summary"], ["t13", "13-week"], ["week", "Weekly plan"], ["coll", "Collections & payments"], ["bank", "Bank"], ["recon", "Reconcile"], ["forecast", "Forecast"], ["setup", "Setup"]];
 const serialToIso = (v) => { if (v === "" || v == null) return ""; if (typeof v === "number") return new Date(Math.round((v - 25569) * 864e5)).toISOString().slice(0, 10); const s = String(v).trim(); const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[0] : ""; };
 const bucketOf = (v) => { const x = parseInt(String(v).trim(), 10); return x === 1 || x === 11 ? 1 : x === 2 || x === 22 ? 2 : x === 3 || x === 33 ? 3 : 0; };
 
@@ -74,7 +75,11 @@ export function createCash(c) {
     const out = {}, add = (day, kind, v) => { const k = keyOf(day, mode); (out[k] = out[k] || { in: 0, out: 0 })[kind] += v; };
     const savedKey = new Set(S.bank.map((b) => b.unit + "|" + b.bank + "|" + b.day));
     for (const b of S.bank) if (units.includes(b.unit) && b.day <= asOf) { add(b.day, "in", num(b.inflow)); add(b.day, "out", num(b.outflow)); }
-    for (const l of S.log) if (units.includes(l.unit) && l.day <= asOf && !savedKey.has(l.unit + "|" + (l.bank || "") + "|" + l.day)) add(l.day, l.kind, etb(l, fx()));
+    for (const l of S.log) if (units.includes(l.unit) && l.day <= asOf) {
+      const onBank = savedKey.has(l.unit + "|" + (l.bank || "") + "|" + l.day), xfer = /^transfer/i.test(l.typeCode || "");
+      if (xfer) { if (onBank) add(l.day, l.kind, -etb(l, fx())); continue; }   // transfers between our own banks are not money in or out; the bank rows include them
+      if (!onBank) add(l.day, l.kind, etb(l, fx()));
+    }
     return out;
   }
   // Saved bank balances, plus the days that only have a daily log: the last balance of that bank moved by the day's cash.
@@ -135,7 +140,7 @@ export function createCash(c) {
     if (!canSee()) return `<div class="cf"><div class="empty"><b>Cash flow</b>Cash flow is shown to Group Finance only.</div></div>`;
     subscribe();
     const nav = `<div class="cf-nav"><div class="cf-tabs">${TABS.map((t) => `<button class="cf-tab${S.view === t[0] ? " on" : ""}" data-cf="view" data-v="${t[0]}">${t[1]}</button>`).join("")}</div></div>`;
-    const body = { summary: renderSummary, week: () => W.renderWeek(), coll: () => K.renderColl(), bank: () => D.renderBank(), recon: () => W.renderReconcile(), forecast: renderForecast, setup: renderSetup }[S.view]();
+    const body = { summary: renderSummary, t13: () => T.renderThirteen(), week: () => W.renderWeek(), coll: () => K.renderColl(), bank: () => D.renderBank(), recon: () => W.renderReconcile(), forecast: renderForecast, setup: renderSetup }[S.view]();
     return `<div class="cf">${dayBar()}${undoBar()}${nav}${S.loaded < 3 ? `<div class="small muted cf-pad">Loading…</div>` : ""}${body}</div>`;
   }
 
@@ -432,6 +437,7 @@ export function createCash(c) {
   }
   async function onAction(el) {
     const x = el.dataset.cf, id = el.dataset.id, m = S.m, it = id ? S.items.find((q) => q.id === id) : null;
+    if (x && x.startsWith("t-")) { await T.onAction(el); return; }
     if (x && x.startsWith("w-")) { await W.onAction(el); return; }
     if (x && x.startsWith("d-")) { await D.onAction(el); return; }
     if (x && x.startsWith("k-")) { await K.onAction(el); return; }
@@ -547,6 +553,7 @@ export function createCash(c) {
   }
   function onControl(el) {
     const k = el.dataset.cfc;
+    if (k && k.startsWith("t13")) { T.onControl(el); c.render(); return; }
     if (k === "asOf" || k === "day") { if (el.value) { setDay(el.value); return; } } else if (k === "scope") S.scope = el.value; else if (k === "pfrom") S.pf.from = el.value; else if (k === "wk") { if (el.value) S.wk = weekStartOf(el.value); } else if (k === "rpfrom") S.rp.from = el.value;
     c.render();
   }
@@ -555,7 +562,7 @@ export function createCash(c) {
   const main = document.getElementById("main");
   main.addEventListener("click", (e) => { if (S.cntOpen && !e.target.closest(".cf-cntdd")) { S.cntOpen = false; c.render(); } if (K.onOutside && K.onOutside(e)) return; if (e.target.closest("select,input,label")) return; const el = e.target.closest("[data-cf]"); if (el) { if (el.tagName === "A") e.preventDefault(); onAction(el); } });
   main.addEventListener("keydown", (e) => { const el = e.target.closest && e.target.closest("tr[data-cf]"); if (el && (e.key === "Enter" || e.key === " ") && !e.target.closest("select,input,button")) { e.preventDefault(); onAction(el); } });
-  main.addEventListener("change", (e) => { const t = e.target; if (t.id === "cfUploadDay" || t.id === "cwUploadWeek" || t.id === "ckUploadWk" || t.id === "ckUploadSt") { if (t.files[0]) ({ cwUploadWeek: W.uploadWeek, ckUploadWk: K.uploadWeek, ckUploadSt: K.uploadStatus }[t.id] || D.uploadDay)(t.files[0]); t.value = ""; return; } if (!t.dataset) return; if (t.dataset.kb) { K.onBank(t); return; } if (t.dataset.kwk) { K.onWeek(t); return; } if (t.dataset.kdn) { K.onDone(t); return; } if (t.dataset.nl === "unit" || t.dataset.nl === "kind") { K.onNewChange(); return; } if (t.dataset.kd) { K.onInput(t); return; } if (t.dataset.dr) { onDraft(t); return; } if (t.dataset.cfq) onQuick(t); else if (t.dataset.cfc) onControl(t); else if (t.dataset.cff && t.dataset.cff !== "q") onFilter(t); });
+  main.addEventListener("change", (e) => { const t = e.target; if (t.id === "cfImportDaily") { if (t.files.length) T.onFiles(t.files); t.value = ""; return; } if (t.id === "cfUploadDay" || t.id === "cwUploadWeek" || t.id === "ckUploadWk" || t.id === "ckUploadSt") { if (t.files[0]) ({ cwUploadWeek: W.uploadWeek, ckUploadWk: K.uploadWeek, ckUploadSt: K.uploadStatus }[t.id] || D.uploadDay)(t.files[0]); t.value = ""; return; } if (!t.dataset) return; if (t.dataset.kb) { K.onBank(t); return; } if (t.dataset.kwk) { K.onWeek(t); return; } if (t.dataset.kdn) { K.onDone(t); return; } if (t.dataset.nl === "unit" || t.dataset.nl === "kind") { K.onNewChange(); return; } if (t.dataset.kd) { K.onInput(t); return; } if (t.dataset.dr) { onDraft(t); return; } if (t.dataset.cfq) onQuick(t); else if (t.dataset.cfc) onControl(t); else if (t.dataset.cff && t.dataset.cff !== "q") onFilter(t); });
   const onBank = (t) => {
     const key = t.dataset.key, d = S.bd[key] || (S.bd[key] = {}), tr = t.closest("tr"), k = t.dataset.bd; d[k] = t.value;
     const g = (n) => (tr.querySelector(`[data-bd="${n}"]`) || {}).value, openCell = tr.querySelector('[data-bd="open"]'), oc = openCell ? null : tr.querySelector("td.num"), opening = openCell ? num(openCell.value) : num(String(oc ? oc.textContent : 0).replace(/,/g, "")), inn = sumExpr(g("in")), out = sumExpr(g("out"));
@@ -598,6 +605,6 @@ export function createCash(c) {
   }
 
   const hh = { S, c, esc, A, plain, money, scopeUnits, writableUnits, allUnits, canWrite, unitSel, stat, chip, viewOf, effBank, realBank, knownBanks, lastBank, ushort, uname, typeHint, typeOptions, typeByCode, field, v, unitOpts, itemRow, logRow, run, drawModal, closeModal, setDay, fx, menu, usdWarn, draftOf, draftCount, sumExpr, syncLine, typesEff, summaryPdf };
-  const W = createWeek(hh), D = createDay(hh), K = createSheet(hh);
+  const W = createWeek(hh), D = createDay(hh), K = createSheet(hh), T = createThirteen(hh);
   return { renderCash, subscribe, canSee };
 }
