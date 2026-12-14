@@ -48,6 +48,7 @@ export const canAdminBackups = (p) => matrixOn(p) ? cap(p, "admin_backups") : is
 export const canAdminAny = (p) => isSuper(p) || canAdminPeople(p) || canAdminSettings(p) || canAdminBackups(p) || isAdmin(p);
 export const fullRead = (p) => matrixOn(p) ? capLevel(p, "read_plans") === "all" : !!p && ["super_admin", "executive", "leader"].includes(p.role);
 export const unitRead = (p, unit) => matrixOn(p) ? cap(p, "read_plans", unit) : fullRead(p) || (!!p && ["planning", "manager"].includes(p.role) && p.unit === unit);
+export const activityAll = (p) => matrixOn(p) ? capLevel(p, "read_activity") === "all" : !!p && ["super_admin", "executive"].includes(p.role);   // the Activity log of every unit (others see their own unit only)
 export const unitMember = (p, unit) => matrixOn(p) ? cap(p, "member_unit", unit) : !!p && ["leader", "planning", "manager", "staff"].includes(p.role) && p.unit === unit;
 export const unitLead = (p, unit) => matrixOn(p) ? cap(p, "lead_unit", unit) : !!p && ["leader", "planning", "manager"].includes(p.role) && p.unit === unit;
 export const canSave = (p, unit) => matrixOn(p) ? cap(p, "plan_save", unit) : !!p && !["executive", "staff"].includes(p.role) && (p.role === "super_admin" || p.unit === unit);

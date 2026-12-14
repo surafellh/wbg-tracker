@@ -7,7 +7,7 @@ import { SEED_UNITS, SEED_PLANS, SEED_ACTIVITY } from "./seedData.js";
 import { SEED_SUPPORT } from "./seedSupport.js";
 import { addisWeekStart, addisLockWeek, addisToday } from "./rules.js";
 import { DEFAULT_TYPES } from "./cashcalc.js";
-import { baseRole, isAdmin, fullRead, unitRead, unitMember, unitLead, canUndo, canFeedback, canEditDepartments, visiblePlan, mergeSave, mergeScope, deptOk, canDecide, routeStage } from "./access.js";
+import { baseRole, isAdmin, activityAll, matrixOn, cap, fullRead, unitRead, unitMember, unitLead, canUndo, canFeedback, canEditDepartments, visiblePlan, mergeSave, mergeScope, deptOk, canDecide, routeStage } from "./access.js";
 
 const URL_ = import.meta.env.VITE_SUPABASE_URL;
 export const IS_TEST_ENV = !URL_ || String(URL_).includes("pnipdrnpksaglmesifje");   // the test Supabase project (or no database at all)
@@ -110,7 +110,7 @@ function scopeRows(a, c, items) {
   if (c === "units") return items;
   const U = (u) => unitRead(a, u);
   if (c === "plans") return items.filter((p) => U(p.unit) || (a.role === "staff" && a.unit === p.unit)).map((p) => visiblePlan(a, p));
-  if (c === "activity") return items.filter((x) => (x.unit ? U(x.unit) : fullRead(a)));
+  if (c === "activity") return items.filter((x) => x.action === "user" ? a.role === "super_admin" : activityAll(a) || (!!x.unit && x.unit === a.unit && (matrixOn(a) ? cap(a, "read_activity", x.unit) : ["leader", "planning", "manager"].includes(a.role))));
   // feedback and corrective actions: a chief / GM reads only their own unit's (plans stay readable by every chief)
   const own = (u) => ["super_admin", "executive"].includes(a.role) || (["leader", "planning", "manager"].includes(a.role) && a.unit === u);
   if (c === "feedback") return items.filter((x) => ["super_admin", "executive"].includes(a.role) || (x.toLead ? ["leader", "planning"].includes(a.role) && a.unit === x.unit : own(x.unit)));
