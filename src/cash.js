@@ -75,7 +75,11 @@ export function createCash(c) {
     const out = {}, add = (day, kind, v) => { const k = keyOf(day, mode); (out[k] = out[k] || { in: 0, out: 0 })[kind] += v; };
     const savedKey = new Set(S.bank.map((b) => b.unit + "|" + b.bank + "|" + b.day));
     for (const b of S.bank) if (units.includes(b.unit) && b.day <= asOf) { add(b.day, "in", num(b.inflow)); add(b.day, "out", num(b.outflow)); }
-    for (const l of S.log) if (units.includes(l.unit) && l.day <= asOf && !savedKey.has(l.unit + "|" + (l.bank || "") + "|" + l.day)) add(l.day, l.kind, etb(l, fx()));
+    for (const l of S.log) if (units.includes(l.unit) && l.day <= asOf) {
+      const onBank = savedKey.has(l.unit + "|" + (l.bank || "") + "|" + l.day), xfer = /^transfer/i.test(l.typeCode || "");
+      if (xfer) { if (onBank) add(l.day, l.kind, -etb(l, fx())); continue; }   // transfers between our own banks are not money in or out; the bank rows include them
+      if (!onBank) add(l.day, l.kind, etb(l, fx()));
+    }
     return out;
   }
   // Saved bank balances, plus the days that only have a daily log: the last balance of that bank moved by the day's cash.
@@ -558,7 +562,7 @@ export function createCash(c) {
   const main = document.getElementById("main");
   main.addEventListener("click", (e) => { if (S.cntOpen && !e.target.closest(".cf-cntdd")) { S.cntOpen = false; c.render(); } if (K.onOutside && K.onOutside(e)) return; if (e.target.closest("select,input,label")) return; const el = e.target.closest("[data-cf]"); if (el) { if (el.tagName === "A") e.preventDefault(); onAction(el); } });
   main.addEventListener("keydown", (e) => { const el = e.target.closest && e.target.closest("tr[data-cf]"); if (el && (e.key === "Enter" || e.key === " ") && !e.target.closest("select,input,button")) { e.preventDefault(); onAction(el); } });
-  main.addEventListener("change", (e) => { const t = e.target; if (t.id === "cfUploadDay" || t.id === "cwUploadWeek" || t.id === "ckUploadWk" || t.id === "ckUploadSt") { if (t.files[0]) ({ cwUploadWeek: W.uploadWeek, ckUploadWk: K.uploadWeek, ckUploadSt: K.uploadStatus }[t.id] || D.uploadDay)(t.files[0]); t.value = ""; return; } if (!t.dataset) return; if (t.dataset.kb) { K.onBank(t); return; } if (t.dataset.kwk) { K.onWeek(t); return; } if (t.dataset.kdn) { K.onDone(t); return; } if (t.dataset.nl === "unit" || t.dataset.nl === "kind") { K.onNewChange(); return; } if (t.dataset.kd) { K.onInput(t); return; } if (t.dataset.dr) { onDraft(t); return; } if (t.dataset.cfq) onQuick(t); else if (t.dataset.cfc) onControl(t); else if (t.dataset.cff && t.dataset.cff !== "q") onFilter(t); });
+  main.addEventListener("change", (e) => { const t = e.target; if (t.id === "cfImportDaily") { if (t.files.length) T.onFiles(t.files); t.value = ""; return; } if (t.id === "cfUploadDay" || t.id === "cwUploadWeek" || t.id === "ckUploadWk" || t.id === "ckUploadSt") { if (t.files[0]) ({ cwUploadWeek: W.uploadWeek, ckUploadWk: K.uploadWeek, ckUploadSt: K.uploadStatus }[t.id] || D.uploadDay)(t.files[0]); t.value = ""; return; } if (!t.dataset) return; if (t.dataset.kb) { K.onBank(t); return; } if (t.dataset.kwk) { K.onWeek(t); return; } if (t.dataset.kdn) { K.onDone(t); return; } if (t.dataset.nl === "unit" || t.dataset.nl === "kind") { K.onNewChange(); return; } if (t.dataset.kd) { K.onInput(t); return; } if (t.dataset.dr) { onDraft(t); return; } if (t.dataset.cfq) onQuick(t); else if (t.dataset.cfc) onControl(t); else if (t.dataset.cff && t.dataset.cff !== "q") onFilter(t); });
   const onBank = (t) => {
     const key = t.dataset.key, d = S.bd[key] || (S.bd[key] = {}), tr = t.closest("tr"), k = t.dataset.bd; d[k] = t.value;
     const g = (n) => (tr.querySelector(`[data-bd="${n}"]`) || {}).value, openCell = tr.querySelector('[data-bd="open"]'), oc = openCell ? null : tr.querySelector("td.num"), opening = openCell ? num(openCell.value) : num(String(oc ? oc.textContent : 0).replace(/,/g, "")), inn = sumExpr(g("in")), out = sumExpr(g("out"));

@@ -3,6 +3,7 @@
 // Same rows, buffer, status and key figures as finance's 13-week workbook, worked out from the lines, daily log and bank reports already in the app.
 import { LINES, thirteen } from "./cash13calc.js";
 import { num, sum, MONTHS } from "./cashcalc.js";
+import { createImport } from "./cashimport.js";
 
 const KEY = "wbg.cf13";
 const dMini = (iso) => { if (!iso) return ""; const [, m, d] = String(iso).slice(0, 10).split("-").map(Number); return `${d} ${MONTHS[m - 1]}`; };
@@ -11,11 +12,13 @@ const colL = (n) => { let s = ""; for (; n > 0; n = Math.floor((n - 1) / 26)) s 
 export function createThirteen(h) {
   const { S, c, esc } = h, mny = h.money;
   let saved = {}; try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { saved = {}; }
-  const T = (S.t13 = { mode: saved.mode === "fixed" ? "fixed" : "pct", pct: saved.pct != null ? num(saved.pct) : 10, amount: num(saved.amount), past: [0, 2, 4, 8].includes(saved.past) ? saved.past : 4, lt: !!saved.lt });
-  const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(T)); } catch (e) { /* private mode: the choice lasts until the page is closed */ } };
+  const T = (S.t13 = { mode: saved.mode === "fixed" ? "fixed" : "pct", pct: saved.pct != null ? num(saved.pct) : 10, amount: num(saved.amount), past: [0, 2, 4, 8].includes(saved.past) ? saved.past : 4, lt: !!saved.lt, sis: !!saved.sis });
+  const keep = () => { try { localStorage.setItem(KEY, JSON.stringify({ mode: T.mode, pct: T.pct, amount: T.amount, past: T.past, lt: T.lt, sis: T.sis })); } catch (e) { /* private mode: the choice lasts until the page is closed */ } };
 
   // Month-3 collections (code 3) are left out, as in finance's workbook, unless ticked. Payments of every urgency are always included.
-  const calc = (units) => thirteen({ items: S.items.filter((it) => T.lt || !(it.kind === "in" && it.bucket === 3)), log: S.log, bank: h.realBank(), types: h.typesEff(), units, asOf: S.asOf, fx: h.fx(), past: T.past, weeks: 13, buffer: { mode: T.mode, pct: T.pct, amount: T.amount } });
+  // Amounts lent to sister companies are left out unless ticked (finance's workbook leaves them out).
+  const isSister = (it) => it.kind === "in" && (S.types.find((t) => t.code === it.typeCode) || {}).section === "intercompany";
+  const calc = (units) => thirteen({ items: S.items.filter((it) => (T.lt || !(it.kind === "in" && it.bucket === 3)) && (T.sis || !isSister(it))), log: S.log, bank: h.realBank(), types: h.typesEff(), units, asOf: S.asOf, fx: h.fx(), past: T.past, weeks: 13, buffer: { mode: T.mode, pct: T.pct, amount: T.amount } });
 
   const head = (col) => `<th class="num cf13-h${col.past ? " past" : ""}${col.now ? " now" : ""}" title="${esc(dMini(col.start) + " to " + dMini(col.end))}">Wk ${col.k}<div class="small muted">${esc(dMini(col.start))}</div></th>`;
 
@@ -48,6 +51,8 @@ export function createThirteen(h) {
       ${T.mode === "pct" ? `<label class="small muted"><input type="number" min="0" max="100" step="1" style="width:70px" data-cfc="t13pct" value="${esc(String(T.pct))}"> %</label>` : `<label class="small muted"><input type="number" min="0" step="1000000" style="width:130px" data-cfc="t13amt" value="${esc(String(T.amount))}"> ETB</label>`}
       <label class="small muted">History <select data-cfc="t13past">${[0, 2, 4, 8].map((n) => `<option value="${n}" ${sel(T.past, n)}>${n ? n + " past weeks" : "No past weeks"}</option>`).join("")}</select></label>
       <label class="small muted"><input type="checkbox" data-cfc="t13lt" ${T.lt ? "checked" : ""}> Include long-term collections (code 3)</label>
+      <label class="small muted"><input type="checkbox" data-cfc="t13sis" ${T.sis ? "checked" : ""}> Include sister-company receivables</label>
+      <button class="btn small" data-cf="t-imp-pick" title="Finance's Wagwago_Cash_Flow files (or a zip of them): preview first, nothing is saved until you confirm">Import daily files</button><input type="file" id="cfImportDaily" accept=".xlsx,.xls,.zip" multiple hidden>
       <button class="btn small" data-cf="t-xlsx" title="One sheet per business unit and a consolidated sheet, in finance's workbook layout, with formulas">Download Excel</button></div>`;
     const stats = `<div class="cf-stats slim">${h.stat("Opening cash, week 1", mny(k.opening, false), "Bank at the start of " + esc(dMini(res.w1)))}
       ${h.stat("Lowest closing cash", mny(k.lowest, false), "in week " + k.lowestWeek, k.lowest < 0 ? "bad" : "")}
@@ -56,15 +61,17 @@ export function createThirteen(h) {
       ${h.stat("Closing cash, week 13", mny(k.closing, false), "")}</div>`;
     const roll = k.rolledN ? `<div class="cf-note">${k.rolledN} open line${k.rolledN > 1 ? "s" : ""} dated before this week were not paid or collected, so they roll into week 1: <b>${h.plain(k.rolledIn)}</b> still to collect and <b>${h.plain(k.rolledOut)}</b> still to pay.</div>` : "";
     const later = res.laterTotal ? `<div class="small muted cf-pad">${h.plain(res.laterTotal)} of open lines is dated after week 13 (column Later) and is not in the balance.</div>` : "";
-    return `<div class="cf-body">${controls}${h.usdWarn()}${stats}${roll}
+    return `<div class="cf-body">${controls}${h.usdWarn()}${I.renderPanel()}${stats}${roll}
       <section class="cf-card flush">${table}</section>
       <div class="small muted cf-pad">Week 1 is <b>${esc(dMini(res.w1))}</b> to <b>${esc(dMini(fut[0].end))}</b>: cash already moved this week (from the daily log) plus what is still expected. Earlier weeks (shaded) show what really moved and close on the bank balance. Open lines roll forward by themselves as the day changes. What is counted follows the <b>What is counted</b> setting on the Summary.</div>${later}${unitTbl}</div>`;
   }
 
+  const I = createImport(h, T);
   function onControl(el) {
+    if (el.dataset.cfc.startsWith("t13imp")) { I.onControl(el); return; }
     const k = el.dataset.cfc, v = el.type === "checkbox" ? el.checked : el.value;
     if (k === "t13mode") T.mode = v === "fixed" ? "fixed" : "pct"; else if (k === "t13pct") T.pct = Math.max(0, num(v)); else if (k === "t13amt") T.amount = Math.max(0, num(v));
-    else if (k === "t13past") T.past = num(v); else if (k === "t13lt") T.lt = !!v;
+    else if (k === "t13past") T.past = num(v); else if (k === "t13lt") T.lt = !!v; else if (k === "t13sis") T.sis = !!v;
     keep();
   }
 
@@ -125,6 +132,6 @@ export function createThirteen(h) {
     await c.saveFile(`WBG 13-week cash flow ${S.asOf}.xlsx`, await wb.xlsx.writeBuffer(), "Excel saved");
   }
 
-  async function onAction(el) { if (el.dataset.cf === "t-xlsx") await h.run(async () => { await download(); return { ok: true }; }); }
-  return { renderThirteen, onControl, onAction };
+  async function onAction(el) { if (el.dataset.cf.startsWith("t-imp")) { await I.onAction(el); return; } if (el.dataset.cf === "t-xlsx") await h.run(async () => { await download(); return { ok: true }; }); }
+  return { renderThirteen, onControl, onAction, onFiles: I.onFiles };
 }

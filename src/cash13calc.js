@@ -55,8 +55,10 @@ export function thirteen(o) {
   for (const l of log) {
     if (l.day > asOf || l.day < first) continue;
     const c = at[weekNo(l.day, w1)]; if (!c) continue;
-    const it = l.itemId ? itemById.get(l.itemId) : null, code = l.typeCode || (it && it.typeCode) || "", line = lineOf(l.kind, code, l.party || (it && it.party), types), v = etb(l, fx);
-    c.v[line] += v; c.moved[l.kind] += v; const dk = l.unit + "|" + l.day; const e = loggedDay.get(dk) || { in: 0, out: 0 }; e[l.kind] += v; loggedDay.set(dk, e);
+    const it = l.itemId ? itemById.get(l.itemId) : null, code = l.typeCode || (it && it.typeCode) || "", v = etb(l, fx);
+    // a move between two of our own banks is in the bank's in and out but is neither a collection nor a payment
+    const xfer = /^transfer/i.test(code), line = xfer ? "" : lineOf(l.kind, code, l.party || (it && it.party), types);
+    if (!xfer) { c.v[line] += v; c.moved[l.kind] += v; } const dk = l.unit + "|" + l.day; const e = loggedDay.get(dk) || { in: 0, out: 0 }; e[l.kind] += v; loggedDay.set(dk, e);
   }
   // days where the bank reports more than was itemized: kept in their own rows so the weeks still tie to the bank
   const bankDay = new Map();
