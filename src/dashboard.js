@@ -71,6 +71,27 @@ function criticalStrip(c, cw, esc, fmt) {
     <span id="cwData" hidden data-over="${cw.over}" data-sig="${esc(sig)}" data-list="${esc(JSON.stringify(cw.items.filter((x) => x.over).slice(0, 8).map((x) => [x.u.name, x.t.title || "", -x.days, x.key])))}"></span></div>`;
 }
 
+
+// All overdue tasks (any priority): the latest state of each task across the weeks loaded, due before today and not finished. Worst first.
+export function overdueWatch(c, units) {
+  const all = c.byWeekAll || c.byWeek, weeks = Object.keys(all).sort(), items = [];
+  units.forEach((u) => {
+    const latest = new Map();
+    weeks.forEach((w) => (((all[w] || {})[u.id] || {}).tasks || []).forEach((t) => { if (t.kind !== "KPI / OKR") latest.set(t.ref || `${nk(t.title)}|${nk(t.dept)}`, t); }));
+    latest.forEach((t) => { if (t.status === "Closed" || t.status === "Done" || pctOf(t) >= 100 || !t.due || t.due >= c.today) return; items.push({ u, t, days: dayN(t.due, c.today) }); });
+  });
+  return items.sort((a, b) => b.days - a.days);
+}
+function overdueStrip(c, items, esc, fmt) {
+  const open = !!c.filter.showOver, all = !!c.filter.overAll, n = items.length;
+  if (!n) return `<div class="crit-watch calm"><div class="cw-head"><span class="cw-dot ok"></span><h2>Overdue</h2><span class="small muted">No task is past its due date.</span></div></div>`;
+  const byU = new Map(); items.forEach((x) => byU.set(x.u.name, (byU.get(x.u.name) || 0) + 1));
+  const chips = [...byU.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, v]) => `${esc(k)} ${v}`).join(" · ");
+  const rows = (all ? items : items.slice(0, 15)).map((x) => `<tr><td><span class="cw-badge cw-over">${x.days} day${x.days === 1 ? "" : "s"} overdue</span></td><td><b>${esc(x.t.title || "")}</b>${x.t.ref ? ` <span class="small muted">${esc(x.t.ref)}</span>` : ""}<div class="small muted">${esc(x.u.name)}${x.t.dept ? " · " + esc(x.t.dept) : ""}</div></td><td class="small">${esc(x.t.owner || "–")}</td><td class="small">${esc(fmt(x.t.due))}</td><td class="small">${esc(x.t.status || "No status")}${typeof x.t.pct === "number" ? " · " + x.t.pct + "%" : ""}</td></tr>`).join("");
+  return `<div class="crit-watch is-over" role="region" aria-label="Overdue tasks"><div class="cw-head"><span class="cw-dot"></span><h2>Overdue</h2><span class="cw-count">${n} task${n === 1 ? "" : "s"}</span><span class="small muted">${chips}</span><button class="lnk" type="button" data-ovshow="1" style="margin-left:auto">${open ? "Hide list" : "Show list"}</button></div>
+    ${open ? `<div class="small muted" style="padding:2px 14px 6px">Hint: a task counts as overdue when its due date is before today and it is not Done or 100%. Worst first, any priority.</div><div class="scroll"><table class="dtbl"><thead><tr><th>How late</th><th>Task</th><th>Owner</th><th>Due</th><th>Progress</th></tr></thead><tbody>${rows}</tbody></table></div>${n > 15 ? `<div class="small muted" style="padding:6px 14px"><button class="lnk" type="button" data-ovall="1">${all ? "Show fewer" : `Show all ${n}`}</button></div>` : ""}` : ""}</div>`;
+}
+
 export function renderDashboard(c) {
   const { esc, fmt, weekLabel } = c.h;
   const sel = c.filter.units || [], per0 = c.filter.period || "week";
@@ -177,7 +198,7 @@ export function renderDashboard(c) {
   const title = !nSel ? "Wagwago Business Group" : pActive ? esc(pActive.label) : nSel === 1 ? esc(c.unitName(sel[0])) : nSel + " units selected";
   const sub = per0 === "week" ? `Week of ${esc(weekLabel(c.week))} · ${esc(c.h.ethWeek(c.week))}` : per0 === "month" ? esc(c.h.ethMonth(c.week)) : `13 weeks to ${esc(fmt(c.week))}`;
   return `<div class="dh"><div>${single ? `<button class="lnk back" data-dgrp="all">← Whole group</button>` : ""}<h1>${title}</h1><p>${sub}</p></div>${filters}</div>
-    ${c.showLines === false ? "" : pTabs}${summary}${c.showWatch === false ? "" : criticalStrip(c, criticalWatch(c, c.attUnit ? c.units.filter((u) => u.id === c.attUnit) : units), esc, fmt)}${kpis}
+    ${c.showLines === false ? "" : pTabs}${summary}${c.showWatch === false ? "" : criticalStrip(c, criticalWatch(c, c.attUnit ? c.units.filter((u) => u.id === c.attUnit) : units), esc, fmt)}${c.showWatch === false ? "" : overdueStrip(c, overdueWatch(c, c.attUnit ? c.units.filter((u) => u.id === c.attUnit) : units), esc, fmt)}${kpis}
     <div class="dgrid dgrid3"><div class="panel"><div class="panel-head"><h2>${single ? "Completion by department" : "Completion by unit"}</h2><span class="small muted">${single ? "Average % complete" : "Click a unit to drill in"}</span></div>${single ? deptBars : bullets}</div>
       <div class="panel"><div class="panel-head"><h2>Task status</h2><span class="small muted">${perLabel}</span></div><div class="pad">${donut}</div></div>
       <div class="panel"><div class="panel-head"><h2>Tasks done against planned</h2><span class="small muted">Last 8 weeks</span></div><div class="pad">${planned}</div></div></div>

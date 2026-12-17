@@ -2288,6 +2288,8 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
     if (t.dataset.dtbl) { state.dash.tbl = t.dataset.dtbl; render(); return; }
     if (t.dataset.cwign) { const set = cwMuted(); set.add(t.dataset.cwign); cwMuteSave(set); render(); return; }
     if (t.dataset.cwrestore) { const set = cwMuted(); set.delete(t.dataset.cwrestore); cwMuteSave(set); render(); return; }
+    if (t.dataset.ovshow) { state.dash.showOver = !state.dash.showOver; render(); return; }
+    if (t.dataset.ovall) { state.dash.overAll = !state.dash.overAll; render(); return; }
     if (t.dataset.cwshow) { state.dash.showIgn = !state.dash.showIgn; render(); return; }
     if (t.dataset.dper) { state.dash.period = t.dataset.dper; state.dash.range = t.dataset.dper === "quarter" ? 13 : 8; render(); ensureDash(); return; }
     if (t.id === "dPopBtn") { state.dash.pop = !state.dash.pop; render(); return; }
