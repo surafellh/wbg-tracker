@@ -1882,7 +1882,7 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
     const w = ($("#main").clientWidth || 1000);
     const note = partial ? `<div class="slimnote">Loading the earlier weeks for the trends…</div>` : "";
     return note + renderDashboard({ monthWeeks: monthWeeks(state.eth, state.monthBasis), monthLabel: ethName(state.eth), weeks: dd.weeks, byWeek: by, byWeekAll: byAll, units: sortedUnits(), week: state.week, today: todayIso, filter: { ...state.dash, level: state.level },
-      alerts: attList, attScope: attScope ? unitName(attScope) : "", attUnit: attScope, showLines: isDceo(), highOnly: isDceo(), home, showWatch: isWatcher(), muted: cwMuted(), showKey: !!me && canSeeWeight(rawRole()), pending: pendingFor().length, downloads, canUpdate: !!(me && !["executive"].includes(me.role)),
+      alerts: attList, attScope: attScope ? unitName(attScope) : "", attUnit: attScope, showLines: isDceo(), highOnly: isDceo(), canBoList: !!me && (["executive", "super_admin"].includes(me.role) || isDceo()), home, showWatch: isWatcher(), muted: cwMuted(), showKey: !!me && canSeeWeight(rawRole()), pending: pendingFor().length, downloads, canUpdate: !!(me && !["executive"].includes(me.role)),
       width: w > 900 ? Math.floor((w - 16) * 2 / 3) - 34 : w - 34, unitName, h: { esc, fmt, weekLabel, toEth, ethMonth: w => ethName(toEth(w)), ethWeek: w => ethWeekLabel(w) } });
   }
 
@@ -2292,6 +2292,7 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
     if (t.id === "mpCreate") { mpCreate(); return; }
     if (t.dataset.tgl) { const k = t.dataset.tgl; state.expanded.has(k) ? state.expanded.delete(k) : state.expanded.add(k); render(); return; }
     if (t.matches("tr[data-open-unit], .hbar-row[data-open-unit]") || (t.dataset.openUnit && t.matches("button"))) { if (state.tab === "dashboard") { state.dash.units = [t.dataset.openUnit]; state.dash.pop = false; render(); window.scrollTo({ top: 0, behavior: "smooth" }); return; } openUnit(t.dataset.openUnit); return; }
+    if (t.dataset.bolist !== undefined) { state.dash.boList = t.dataset.bolist && state.dash.boList !== t.dataset.bolist ? t.dataset.bolist : ""; render(); return; }
     if (t.dataset.datt) { state.dash.att = t.dataset.datt; render(); return; }
     if (t.dataset.dattall) { state.dash.attAll = !state.dash.attAll; render(); return; }
     if (t.dataset.dasks) { state.dash.asksAll = !state.dash.asksAll; render(); return; }
