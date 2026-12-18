@@ -63,6 +63,14 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
   const isAppr = () => isAdmin(me);
   // Deputy CEOs (and their offices) get the dashboard split by reporting line; everyone else sees the group as one.
   const isDceo = () => !!me && (/dceo|deputy/i.test(me.title || "") || ["dceo", "d-ceo-strategy-and-transformation"].includes(me.unit || ""));
+  // The dashboard opens on the viewer's own scope instead of the whole group: a Deputy CEO's reporting line, a unit's own unit.
+  // The CEO and Group Strategy keep the whole group. "highOnly" limits a Deputy CEO's blocked/overdue figures to high-priority tasks.
+  const dashHome = () => {
+    if (!me) return null;
+    if (isDceo()) { const k = /strateg|transform/i.test(me.unit || "") || /strateg|transform/i.test(me.title || "") ? "dceo-st" : "dceo-bu"; return { units: state.units.filter(u => portfolioOf(u) === k).map(u => u.id), label: (PORTFOLIOS.find(p => p.key === k) || {}).short || "My line" }; }
+    if (["executive", "super_admin"].includes(me.role) || !me.unit) return null;
+    return { units: [me.unit], label: unitName(me.unit) };
+  };
   // The key-activity strip, its blinking dot and the overdue pop-up are for the CEO, the DCEOs and chiefs, GMs and directors only.
   const WATCH_EXTRA = ["ataklti.n@wagwagoelectric.com", "hintsa.k@wagwagoelectric.com"];   // people outside those roles who also get the key-activity watch
   const isWatcher = () => !!me && (["executive", "leader"].includes(me.role) || (realMe && WATCH_EXTRA.includes(String(realMe.email || "").toLowerCase())));
@@ -1859,6 +1867,8 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
   function renderDash(){
     if (!state.units.length) return `<div class="panel"><div class="empty"><b>No units set up yet</b></div></div>`;
     // show this week straight away; the earlier weeks fill in when they arrive
+    const home = dashHome();
+    if (me && !state.dash.homeSet) { state.dash.homeSet = true; if (home && !state.dash.units.length && !state.dash.type) state.dash.units = home.units; }
     const partial = !state.dashData, dd = state.dashData || { weeks: dashWeeks(), by: {} };
     const lvl = ps => Object.fromEntries(Object.entries(ps || {}).map(([k, p]) => [k, levelPlan(p)]));
     const byAll = Object.fromEntries(Object.entries({ ...dd.by, [state.week]: state.plans }).map(([w, ps]) => [w, lvl(ps)])), cat = state.dash.category || "";
@@ -1872,7 +1882,7 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
     const w = ($("#main").clientWidth || 1000);
     const note = partial ? `<div class="slimnote">Loading the earlier weeks for the trends…</div>` : "";
     return note + renderDashboard({ monthWeeks: monthWeeks(state.eth, state.monthBasis), monthLabel: ethName(state.eth), weeks: dd.weeks, byWeek: by, byWeekAll: byAll, units: sortedUnits(), week: state.week, today: todayIso, filter: { ...state.dash, level: state.level },
-      alerts: attList, attScope: attScope ? unitName(attScope) : "", attUnit: attScope, showLines: isDceo(), showWatch: isWatcher(), muted: cwMuted(), showKey: !!me && canSeeWeight(rawRole()), pending: pendingFor().length, downloads, canUpdate: !!(me && !["executive"].includes(me.role)),
+      alerts: attList, attScope: attScope ? unitName(attScope) : "", attUnit: attScope, showLines: isDceo(), highOnly: isDceo(), canBoList: !!me && (["executive", "super_admin"].includes(me.role) || isDceo()), home, showWatch: isWatcher(), muted: cwMuted(), showKey: !!me && canSeeWeight(rawRole()), pending: pendingFor().length, downloads, canUpdate: !!(me && !["executive"].includes(me.role)),
       width: w > 900 ? Math.floor((w - 16) * 2 / 3) - 34 : w - 34, unitName, h: { esc, fmt, weekLabel, toEth, ethMonth: w => ethName(toEth(w)), ethWeek: w => ethWeekLabel(w) } });
   }
 
@@ -2282,6 +2292,7 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
     if (t.id === "mpCreate") { mpCreate(); return; }
     if (t.dataset.tgl) { const k = t.dataset.tgl; state.expanded.has(k) ? state.expanded.delete(k) : state.expanded.add(k); render(); return; }
     if (t.matches("tr[data-open-unit], .hbar-row[data-open-unit]") || (t.dataset.openUnit && t.matches("button"))) { if (state.tab === "dashboard") { state.dash.units = [t.dataset.openUnit]; state.dash.pop = false; render(); window.scrollTo({ top: 0, behavior: "smooth" }); return; } openUnit(t.dataset.openUnit); return; }
+    if (t.dataset.bolist !== undefined) { state.dash.boList = t.dataset.bolist && state.dash.boList !== t.dataset.bolist ? t.dataset.bolist : ""; render(); return; }
     if (t.dataset.datt) { state.dash.att = t.dataset.datt; render(); return; }
     if (t.dataset.dattall) { state.dash.attAll = !state.dash.attAll; render(); return; }
     if (t.dataset.dasks) { state.dash.asksAll = !state.dash.asksAll; render(); return; }
@@ -2293,7 +2304,7 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
     if (t.dataset.cwshow) { state.dash.showIgn = !state.dash.showIgn; render(); return; }
     if (t.dataset.dper) { state.dash.period = t.dataset.dper; state.dash.range = t.dataset.dper === "quarter" ? 13 : 8; render(); ensureDash(); return; }
     if (t.id === "dPopBtn") { state.dash.pop = !state.dash.pop; render(); return; }
-    if (t.dataset.dgrp) { const g = t.dataset.dgrp; state.dash.units = g === "all" ? [] : g.startsWith("rt:") ? state.units.filter(u => portfolioOf(u) === g.slice(3)).map(u => u.id) : state.units.filter(u => (u.type || "") === g).map(u => u.id); render(); return; }
+    if (t.dataset.dgrp) { const g = t.dataset.dgrp; const hm = g === "home" ? dashHome() : null; state.dash.units = g === "home" ? (hm ? hm.units : []) : g === "all" ? [] : g.startsWith("rt:") ? state.units.filter(u => portfolioOf(u) === g.slice(3)).map(u => u.id) : state.units.filter(u => (u.type || "") === g).map(u => u.id); render(); return; }
     if (t.dataset.goto) { goTab(t.dataset.goto); return; }
     if (t.dataset.unlock) { state.unlock.add(t.dataset.unlock); render(); const el = document.getElementById("t-title-" + t.dataset.unlock); if (el) el.focus(); toast("Edit the task. Saving sends the change to Group Strategy for approval."); return; }
     if (t.id === "askSend") {
@@ -4003,7 +4014,7 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
     let back = null; try { back = JSON.parse(sessionStorage.getItem(SESS) || "null"); } catch (e) { back = null; }
     if (back && typeof back === "object") {
       if (/^\d{4}-\d{2}-\d{2}$/.test(back.week || "")) state.week = back.week;
-      if (back.dash && typeof back.dash === "object") state.dash = { ...state.dash, type: back.dash.type || "", units: Array.isArray(back.dash.units) ? back.dash.units : [], period: back.dash.period || "week", range: Number(back.dash.range) || 8, category: back.dash.category || "", pop: false };
+      if (back.dash && typeof back.dash === "object") state.dash = { ...state.dash, homeSet: true, type: back.dash.type || "", units: Array.isArray(back.dash.units) ? back.dash.units : [], period: back.dash.period || "week", range: Number(back.dash.range) || 8, category: back.dash.category || "", pop: false };
       if (back.eth && back.eth.y && back.eth.m) state.eth = back.eth;
     }
     if (back && back.tab && back.tab !== "dashboard" && document.querySelector(`nav.tabs button[data-tab="${back.tab}"]`) && !(back.tab === "people" && !isAppr())) setTimeout(() => { goTab(back.tab); state.sessReady = true; render(); }, 0);
