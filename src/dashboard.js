@@ -22,6 +22,8 @@ export function unitMetrics(plan, asOf) {
     ns: t.filter((x) => x.status === "Not started" || !x.status).length,
     blk: t.filter((x) => x.status === "Blocked" || x.status === "Delayed").length,
     overdue: t.filter((x) => x.due && x.due < asOf && x.status !== "Done").length,
+    blkHigh: t.filter((x) => x.priority === "High" && (x.status === "Blocked" || x.status === "Delayed")).length,
+    overdueHigh: t.filter((x) => x.priority === "High" && x.due && x.due < asOf && x.status !== "Done").length,
     onTime: dated.filter((x) => x.completedAt <= x.due).length, dated: dated.length,
     updated: !!(plan && plan.updatedAt && plan.updatedBy),
   };
@@ -30,9 +32,13 @@ function weekMetrics(byUnit, units, asOf) {
   const per = units.map((u) => ({ u, m: unitMetrics(byUnit[u.id], asOf) }));
   const s = per.reduce((a, { m }) => { Object.keys(m).forEach((k) => { if (typeof m[k] === "number") a[k] = (a[k] || 0) + m[k]; }); return a; }, {});
   const nums = per.flatMap(({ u }) => real(byUnit[u.id]).map(pctOf).filter((v) => v !== null));
-  return { per, total: s.total || 0, done: s.done || 0, prog: s.prog || 0, ns: s.ns || 0, high: s.high || 0, highDone: s.highDone || 0, blk: s.blk || 0, overdue: s.overdue || 0, onTime: s.onTime || 0, dated: s.dated || 0,
+  return { per, total: s.total || 0, done: s.done || 0, prog: s.prog || 0, ns: s.ns || 0, high: s.high || 0, highDone: s.highDone || 0, blk: s.blk || 0, overdue: s.overdue || 0, blkHigh: s.blkHigh || 0, overdueHigh: s.overdueHigh || 0, onTime: s.onTime || 0, dated: s.dated || 0,
     donePct: s.total ? Math.round((s.done / s.total) * 100) : null, avg: per.some(({ m }) => m.weighted) ? avg(per.filter(({ m }) => m.total).map(({ m }) => m.avg).filter((v) => v !== null)) : avg(nums), reporting: per.filter(({ m }) => m.total).length };
 }
+
+// Deputy CEOs follow only the high-priority blocked and overdue items; everyone else sees all of them.
+const boOf = (m, c) => (c.highOnly ? m.blkHigh + m.overdueHigh : m.blk + m.overdue);
+const boHead = (c) => (c.highOnly ? "Blocked / overdue (high priority)" : "Blocked / overdue");
 
 const heatBin = (v) => (v === null ? -1 : v < 20 ? 0 : v < 40 ? 1 : v < 60 ? 2 : v < 80 ? 3 : 4);
 
@@ -72,24 +78,24 @@ function criticalStrip(c, cw, esc, fmt) {
 }
 
 
-// All overdue tasks (any priority): the latest state of each task across the weeks loaded, due before today and not finished. Worst first.
+// All overdue tasks (any priority; high priority only for a Deputy CEO): the latest state of each task across the weeks loaded, due before today and not finished. Worst first.
 export function overdueWatch(c, units) {
   const all = c.byWeekAll || c.byWeek, weeks = Object.keys(all).sort(), items = [];
   units.forEach((u) => {
     const latest = new Map();
     weeks.forEach((w) => (((all[w] || {})[u.id] || {}).tasks || []).forEach((t) => { if (t.kind !== "KPI / OKR") latest.set(t.ref || `${nk(t.title)}|${nk(t.dept)}`, t); }));
-    latest.forEach((t) => { if (t.status === "Closed" || t.status === "Done" || pctOf(t) >= 100 || !t.due || t.due >= c.today) return; items.push({ u, t, days: dayN(t.due, c.today) }); });
+    latest.forEach((t) => { if (t.status === "Closed" || t.status === "Done" || pctOf(t) >= 100 || !t.due || t.due >= c.today) return; if (c.highOnly && t.priority !== "High") return; items.push({ u, t, days: dayN(t.due, c.today) }); });
   });
   return items.sort((a, b) => b.days - a.days);
 }
 function overdueStrip(c, items, esc, fmt) {
   const open = !!c.filter.showOver, all = !!c.filter.overAll, n = items.length;
-  if (!n) return `<div class="crit-watch calm"><div class="cw-head"><span class="cw-dot ok"></span><h2>Overdue</h2><span class="small muted">No task is past its due date.</span></div></div>`;
+  if (!n) return `<div class="crit-watch calm"><div class="cw-head"><span class="cw-dot ok"></span><h2>Overdue${c.highOnly ? " (high priority)" : ""}</h2><span class="small muted">${c.highOnly ? "No high-priority task is past its due date." : "No task is past its due date."}</span></div></div>`;
   const byU = new Map(); items.forEach((x) => byU.set(x.u.name, (byU.get(x.u.name) || 0) + 1));
   const chips = [...byU.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, v]) => `${esc(k)} ${v}`).join(" · ");
   const rows = (all ? items : items.slice(0, 15)).map((x) => `<tr><td><span class="cw-badge cw-over">${x.days} day${x.days === 1 ? "" : "s"} overdue</span></td><td><b>${esc(x.t.title || "")}</b>${x.t.ref ? ` <span class="small muted">${esc(x.t.ref)}</span>` : ""}<div class="small muted">${esc(x.u.name)}${x.t.dept ? " · " + esc(x.t.dept) : ""}</div></td><td class="small">${esc(x.t.owner || "–")}</td><td class="small">${esc(fmt(x.t.due))}</td><td class="small">${esc(x.t.status || "No status")}${typeof x.t.pct === "number" ? " · " + x.t.pct + "%" : ""}</td></tr>`).join("");
-  return `<div class="crit-watch is-over" role="region" aria-label="Overdue tasks"><div class="cw-head"><span class="cw-dot"></span><h2>Overdue</h2><span class="cw-count">${n} task${n === 1 ? "" : "s"}</span><span class="small muted">${chips}</span><button class="lnk" type="button" data-ovshow="1" style="margin-left:auto">${open ? "Hide list" : "Show list"}</button></div>
-    ${open ? `<div class="small muted" style="padding:2px 14px 6px">Hint: a task counts as overdue when its due date is before today and it is not Done or 100%. Worst first, any priority.</div><div class="scroll"><table class="dtbl"><thead><tr><th>How late</th><th>Task</th><th>Owner</th><th>Due</th><th>Progress</th></tr></thead><tbody>${rows}</tbody></table></div>${n > 15 ? `<div class="small muted" style="padding:6px 14px"><button class="lnk" type="button" data-ovall="1">${all ? "Show fewer" : `Show all ${n}`}</button></div>` : ""}` : ""}</div>`;
+  return `<div class="crit-watch is-over" role="region" aria-label="Overdue tasks"><div class="cw-head"><span class="cw-dot"></span><h2>Overdue${c.highOnly ? " (high priority)" : ""}</h2><span class="cw-count">${n} task${n === 1 ? "" : "s"}</span><span class="small muted">${chips}</span><button class="lnk" type="button" data-ovshow="1" style="margin-left:auto">${open ? "Hide list" : "Show list"}</button></div>
+    ${open ? `<div class="small muted" style="padding:2px 14px 6px">Hint: a task counts as overdue when its due date is before today and it is not Done or 100%. Worst first, ${c.highOnly ? "high priority only" : "any priority"}.</div><div class="scroll"><table class="dtbl"><thead><tr><th>How late</th><th>Task</th><th>Owner</th><th>Due</th><th>Progress</th></tr></thead><tbody>${rows}</tbody></table></div>${n > 15 ? `<div class="small muted" style="padding:6px 14px"><button class="lnk" type="button" data-ovall="1">${all ? "Show fewer" : `Show all ${n}`}</button></div>` : ""}` : ""}</div>`;
 }
 
 export function renderDashboard(c) {
@@ -117,14 +123,16 @@ export function renderDashboard(c) {
   const activeP = !sel.length ? "all" : (tabs.find((p) => sameSet(sel, idsOf(p.key))) || {}).key || "";
   const pTabs = `<div class="seg" role="tablist" aria-label="Reporting line" style="margin:0 0 12px;flex-wrap:wrap"><button role="tab" data-dgrp="all" aria-selected="${activeP === "all"}">Group (consolidated)</button>${tabs.map((p) => `<button role="tab" data-dgrp="rt:${p.key}" aria-selected="${activeP === p.key}">${esc(p.label)}</button>`).join("")}</div>`;
   const summary = activeP !== "all" ? "" : (() => {
-    const row = (lbl, us, strong) => { const m = weekMetrics(byUAll, us, asOf(c.week)); return `<tr${strong ? ' style="font-weight:600"' : ""}><td>${esc(lbl)}</td><td class="num">${m.reporting} of ${us.length}</td><td class="num">${m.done} of ${m.total}</td><td class="num">${m.donePct === null ? "–" : m.donePct + "%"}</td><td class="num">${m.avg === null ? "–" : m.avg + "%"}</td><td class="num">${m.blk + m.overdue}</td></tr>`; };
-    return `<div class="panel" style="margin-bottom:16px"><div class="panel-head"><h2>Consolidated performance by reporting line</h2><span class="small muted">${perLabel}</span></div><div class="scroll"><table class="dtbl"><thead><tr><th>Reporting line</th><th>Units with a plan</th><th>Tasks done</th><th>% done</th><th>Average % complete</th><th>Blocked / overdue</th></tr></thead><tbody>${tabs.map((p) => row(p.label, c.units.filter((u) => portfolioOf(u) === p.key))).join("")}${row("Whole group", c.units, true)}</tbody></table></div></div>`;
+    const row = (lbl, us, strong) => { const m = weekMetrics(byUAll, us, asOf(c.week)); return `<tr${strong ? ' style="font-weight:600"' : ""}><td>${esc(lbl)}</td><td class="num">${m.reporting} of ${us.length}</td><td class="num">${m.done} of ${m.total}</td><td class="num">${m.donePct === null ? "–" : m.donePct + "%"}</td><td class="num">${m.avg === null ? "–" : m.avg + "%"}</td><td class="num">${boOf(m, c)}</td></tr>`; };
+    return `<div class="panel" style="margin-bottom:16px"><div class="panel-head"><h2>Consolidated performance by reporting line</h2><span class="small muted">${perLabel}</span></div><div class="scroll"><table class="dtbl"><thead><tr><th>Reporting line</th><th>Units with a plan</th><th>Tasks done</th><th>% done</th><th>Average % complete</th><th>${boHead(c)}</th></tr></thead><tbody>${tabs.map((p) => row(p.label, c.units.filter((u) => portfolioOf(u) === p.key))).join("")}${row("Whole group", c.units, true)}</tbody></table></div></div>`;
   })();
+  const homeOn = !!(c.home && c.home.units.length && sameSet(sel, c.home.units));
+  const homeBtn = c.home && c.home.units.length ? `<button class="btn${homeOn ? " primary" : ""}" data-dgrp="home" aria-pressed="${homeOn}" title="Back to your own dashboard">My dashboard</button>` : "";
   const nSel = sel.length, selLbl = !nSel ? "All units and functions" : nSel === 1 ? esc(c.unitName(sel[0])) : nSel + " selected";
   const grp = (t, lbl) => { const us = c.units.filter((u) => (u.type || "") === t); return us.length ? `<div class="dpop-g">${lbl}</div>${us.map((u) => `<label><input type="checkbox" data-dunit="${esc(u.id)}" ${sel.includes(u.id) ? "checked" : ""}>${esc(u.name)}</label>`).join("")}` : ""; };
   const types = [...new Set(c.units.map((u) => u.type || ""))];
   const filters = `<div class="dash-bar" role="group" aria-label="Dashboard filters">
-    <div class="dpop-wrap"><button class="btn" id="dPopBtn" aria-expanded="${!!c.filter.pop}">${selLbl} <span aria-hidden="true">▾</span></button>
+    ${homeBtn}<div class="dpop-wrap"><button class="btn" id="dPopBtn" aria-expanded="${!!c.filter.pop}">${selLbl} <span aria-hidden="true">▾</span></button>
       ${c.filter.pop ? `<div class="dpop" id="dPop"><div class="dpop-top"><button class="lnk" data-dgrp="all">All</button><button class="lnk" data-dgrp="Business unit">All business units</button><button class="lnk" data-dgrp="Corporate function">All functions</button></div>${types.map((t) => grp(t, esc(t || "Other"))).join("")}
         <div class="dpop-g">Show</div><div class="dpop-sel"><select id="dCat" aria-label="Category"><option value="">All categories</option>${["Operational", "Revenue", "Marketing"].map((k) => `<option ${c.filter.category === k ? "selected" : ""}>${k}</option>`).join("")}</select>
         <select id="dLevel" aria-label="Count"><option value="deliverables" ${c.filter.level === "deliverables" ? "selected" : ""}>Count deliverables</option><option value="tasks" ${c.filter.level === "tasks" ? "selected" : ""}>Count all tasks</option></select></div></div>` : ""}</div>
@@ -133,11 +141,12 @@ export function renderDashboard(c) {
 
   const pct = (n, t) => (t ? Math.round((n / t) * 100) : 0);
   const kpi = (k, v, of, p, pill) => `<div class="kpi"><div class="k">${k}</div><div class="v num">${v}${of ? ` <small>of ${of}</small>` : ""}</div><div class="kbar"><i style="width:${Math.min(100, p || 0)}%"></i></div>${pill ? `<span class="kpill">${pill}</span>` : ""}</div>`;
+  const boTot = boOf(cur, c);
   const kpis = `<div class="kpis">
     ${kpi("Tasks done", cur.done, cur.total, cur.donePct, cur.donePct === null ? "No tasks" : `${cur.donePct}% done${delta === null ? "" : ` · ${delta >= 0 ? "▲" : "▼"} ${Math.abs(delta)} pts`}`)}
     ${kpi("Average % complete", cur.avg === null ? "–" : cur.avg + "%", "", cur.avg || 0, "Every task counts")}
-    ${kpi("Units with a plan", cur.reporting, units.length, pct(cur.reporting, units.length), `${pct(cur.reporting, units.length)}% submitted`)}
-    ${kpi("Blocked or overdue", `<span style="color:${cur.blk + cur.overdue ? "var(--bad)" : "inherit"}">${cur.blk + cur.overdue}</span>`, "", pct(cur.blk + cur.overdue, cur.total), `${cur.blk} blocked · ${cur.overdue} overdue`)}
+    ${units.length === 1 ? kpi("High-priority done", cur.highDone, cur.high, pct(cur.highDone, cur.high), cur.high ? `${pct(cur.highDone, cur.high)}% of high priority` : "No high-priority task") : kpi("Units with a plan", cur.reporting, units.length, pct(cur.reporting, units.length), `${pct(cur.reporting, units.length)}% submitted`)}
+    ${kpi(c.highOnly ? "High-priority blocked or overdue" : "Blocked or overdue", `<span style="color:${boTot ? "var(--bad)" : "inherit"}">${boTot}</span>`, "", pct(boTot, c.highOnly ? cur.high : cur.total), c.highOnly ? `${cur.blkHigh} blocked · ${cur.overdueHigh} overdue` : `${cur.blk} blocked · ${cur.overdue} overdue`)}
   </div>`;
 
   const bullets = (() => {
@@ -180,8 +189,8 @@ export function renderDashboard(c) {
   const tbl = (() => {
     const rows = cur.per.filter(({ u }) => (u.type || "") === tblType);
     return `<div class="seg" role="tablist" style="margin:12px 16px 4px">${types.map((t) => `<button role="tab" data-dtbl="${esc(t)}" aria-selected="${t === tblType}">${esc(t === "Business unit" ? "Business units" : t === "Corporate function" ? "Functions" : t || "Other")}</button>`).join("")}</div>
-    <div class="scroll"><table class="dtbl"><thead><tr><th>Unit</th><th>Plan complete</th><th>Done</th><th>Blocked / overdue</th><th>Last update</th></tr></thead><tbody>${rows.map(({ u, m }) => {
-      const p = (c.byWeek[c.week] || {})[u.id], bo = m.blk + m.overdue;
+    <div class="scroll"><table class="dtbl"><thead><tr><th>Unit</th><th>Plan complete</th><th>Done</th><th>${boHead(c)}</th><th>Last update</th></tr></thead><tbody>${rows.map(({ u, m }) => {
+      const p = (c.byWeek[c.week] || {})[u.id], bo = boOf(m, c);
       return `<tr class="clickable" data-open-unit="${esc(u.id)}" tabindex="0"><td><b>${esc(u.name)}</b></td><td>${m.total ? `<span class="prog"><span class="bar"><i style="width:${m.avg ?? 0}%"></i></span><span class="num small">${m.avg ?? 0}%</span></span>` : '<span class="pill s-bad">No plan</span>'}</td><td class="num">${m.done}/${m.total}</td><td class="num" style="color:${bo ? "var(--bad)" : "inherit"}">${bo}</td><td class="small muted">${p && p.updatedAt ? esc(fmt(p.updatedAt.slice(0, 10))) : "–"}</td></tr>`;
     }).join("") || `<tr><td colspan="5" class="muted" style="padding:16px">Nothing in this group.</td></tr>`}</tbody></table></div>`;
   })();
