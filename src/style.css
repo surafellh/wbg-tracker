@@ -1301,3 +1301,11 @@ td.c-acc{min-width:150px}td.c-acc select,td.c-acc input{width:100%;margin-bottom
 .cf13 .cf13-sep{border-left:1px solid var(--line,rgba(128,128,128,.22))}
 .cf13 .cf13-sec{font-size:12px;text-transform:uppercase;letter-spacing:.05em;opacity:.65;padding-top:12px}
 .cf13 tr.cf13-close td{border-top:2px solid var(--line,rgba(128,128,128,.4))}
+/* Cash flow, "This week" */
+.cf-stats{display:flex;flex-wrap:wrap;gap:12px;padding:10px 12px}
+.cf-stat{flex:1 1 150px;min-width:140px}.cf-stat .k{font-size:12px;opacity:.65}.cf-stat .v{font-size:20px;font-weight:600}
+.cf-bar{display:inline-block;height:8px;border-radius:4px}.cf-bar.plan{background:var(--track,rgba(128,128,128,.3))}.cf-bar.act{background:var(--bar,#2a6)}
+.cf-table tr.on td{background:rgba(128,128,128,.08)}
+.cf-table tr.tot td{border-top:2px solid rgba(128,128,128,.3)}
+.cf13-chip.u1{background:rgba(200,40,40,.15);color:#b42323}.cf13-chip.u2{background:rgba(220,150,0,.18);color:#8a5a00}.cf13-chip.u3{background:rgba(128,128,128,.18)}
+.cf13-chip{display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;white-space:nowrap}
