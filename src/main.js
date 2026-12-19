@@ -3428,6 +3428,7 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
     list("Type", () => "L_Type", "Pick Task or KPI / OKR."); list("Category", () => "L_Category", "Pick Operational or Revenue.");
     list("Priority", () => "L_Priority", "Pick High, Medium or Low."); list("Status", () => "L_Status", "Pick a status from the list."); list("Lower is better", () => "L_YesNo", "Pick Yes or No.");
     for (let r = 2; r <= LAST; r++) {
+      ws.getCell(r, col("Due date")).numFmt = ws.getCell(r, col("Week starting")).numFmt = "yyyy-mm-dd";
       ws.getCell(r, col("Due date")).dataValidation = { type: "date", operator: "greaterThan", formulae: [new Date(2020, 0, 1)], allowBlank: true, showErrorMessage: true, errorTitle: "Due date", error: "Enter a date, for example 2026-10-16." };
       ws.getCell(r, col("Week starting")).dataValidation = { type: "date", operator: "greaterThan", formulae: [new Date(2020, 0, 1)], allowBlank: true, showErrorMessage: true, errorTitle: "Week starting", error: "Enter a date inside the week." };
       ["Target", "Actual"].forEach(n => { ws.getCell(r, col(n)).dataValidation = { type: "decimal", operator: "between", formulae: [-1e12, 1e12], allowBlank: true, showErrorMessage: true, errorTitle: n, error: "Enter a number only. Put the unit in the Target unit column." }; });
