@@ -5,6 +5,7 @@ import { cashView, cashWrite } from "./access.js";
 import { createWeek } from "./cashweek.js";
 import { createDay } from "./cashday.js";
 import { createThirteen } from "./cash13.js";
+import { createTop } from "./cashtop.js";
 import { createSheet } from "./cashsheet.js";
 import { SECTIONS, PLAN_SECTIONS, PRIORITIES, CURRENCIES, bucketCode, BUCKET_TEXT, FIN_UNITS_FALLBACK, impliedDate, num, sum, addDays, addMonths, monthOf, keyOf, periods, periodLabel, periodEnd, isOpenAt, etb, bankAt, bankDays, position, funding, timeline, byType, planByMonth, HORIZON, MONTHS } from "./cashcalc.js";
 
@@ -13,13 +14,13 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 const SHORT = { "wagwago-electric": "Wagwago Trading", trucksload: "TrucksLoad", geez: "Geez", "niyat-consultancy": "Niyat", "wanza-logistics": "Wanza" };
 const FULL = { "wagwago-electric": "Wagwago Trading (Electric and Corporate)" };
 const PRI_RANK = { High: 0, Normal: 1, Low: 2 };
-const TABS = [["summary", "Summary"], ["t13", "13-week"], ["week", "Weekly plan"], ["coll", "Collections & payments"], ["bank", "Bank"], ["recon", "Reconcile"], ["forecast", "Forecast"], ["setup", "Setup"]];
+const TABS = [["top", "This week"], ["summary", "Summary"], ["t13", "13-week"], ["week", "Weekly plan"], ["coll", "Collections & payments"], ["bank", "Bank"], ["recon", "Reconcile"], ["forecast", "Forecast"], ["setup", "Setup"]];
 const serialToIso = (v) => { if (v === "" || v == null) return ""; if (typeof v === "number") return new Date(Math.round((v - 25569) * 864e5)).toISOString().slice(0, 10); const s = String(v).trim(); const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[0] : ""; };
 const bucketOf = (v) => { const x = parseInt(String(v).trim(), 10); return x === 1 || x === 11 ? 1 : x === 2 || x === 22 ? 2 : x === 3 || x === 33 ? 3 : 0; };
 
 export function createCash(c) {
   const { state, esc } = c;
-  const S = (state.cf = { items: [], itemsAll: [], logAll: [], undo: null, calOpen: false, calMonth: "", types: [], bank: [], log: [], plan: [], settings: {}, loaded: 0, view: "summary", asOf: c.todayIso, scope: "all", bk: { 1: true, 2: true, 3: true }, typeOn: {}, mode: "month", day: c.todayIso, range: 60, dr: {}, bd: {}, dq: { kind: "", q: "", show: 30 }, busy: false, m: null, week: [], wk: weekStartOf(c.todayIso), rc: { range: 14, all: false }, rp: { from: "" },
+  const S = (state.cf = { items: [], itemsAll: [], logAll: [], undo: null, calOpen: false, calMonth: "", types: [], bank: [], log: [], plan: [], settings: {}, loaded: 0, view: "top", asOf: c.todayIso, scope: "all", bk: { 1: true, 2: true, 3: true }, typeOn: {}, mode: "month", day: c.todayIso, range: 60, dr: {}, bd: {}, dq: { kind: "", q: "", show: 30 }, busy: false, m: null, week: [], wk: weekStartOf(c.todayIso), rc: { range: 14, all: false }, rp: { from: "" },
     lf: { kind: "", type: "", status: "active", q: "", show: 40 }, pf: { from: "", unit: "all" } });
   const A = () => c.auth() || {};
   const full = () => cashView({ ...A(), roleRaw: A().raw }); // who may see the cash flow is set in Admin > Access
@@ -139,9 +140,11 @@ export function createCash(c) {
   function renderCash() {
     if (!canSee()) return `<div class="cf"><div class="empty"><b>Cash flow</b>Cash flow is shown to Group Finance only.</div></div>`;
     subscribe();
-    const nav = `<div class="cf-nav"><div class="cf-tabs">${TABS.map((t) => `<button class="cf-tab${S.view === t[0] ? " on" : ""}" data-cf="view" data-v="${t[0]}">${t[1]}</button>`).join("")}</div></div>`;
-    const body = { summary: renderSummary, t13: () => T.renderThirteen(), week: () => W.renderWeek(), coll: () => K.renderColl(), bank: () => D.renderBank(), recon: () => W.renderReconcile(), forecast: renderForecast, setup: renderSetup }[S.view]();
-    return `<div class="cf">${dayBar()}${undoBar()}${nav}${S.loaded < 3 ? `<div class="small muted cf-pad">Loading…</div>` : ""}${body}</div>`;
+    // Top management sees only "This week". Group Finance (who can write) keeps every tab, including the 13-week forecast.
+    const fin = canWrite(), tabs = fin ? TABS : TABS.filter((t) => t[0] === "top"); if (!fin) S.view = "top";
+    const nav = tabs.length < 2 ? "" : `<div class="cf-nav"><div class="cf-tabs">${tabs.map((t) => `<button class="cf-tab${S.view === t[0] ? " on" : ""}" data-cf="view" data-v="${t[0]}">${t[1]}</button>`).join("")}</div></div>`;
+    const body = { top: () => TOP.renderTop(), summary: renderSummary, t13: () => T.renderThirteen(), week: () => W.renderWeek(), coll: () => K.renderColl(), bank: () => D.renderBank(), recon: () => W.renderReconcile(), forecast: renderForecast, setup: renderSetup }[S.view]();
+    return `<div class="cf">${fin ? dayBar() : ""}${undoBar()}${nav}${S.loaded < 3 ? `<div class="small muted cf-pad">Loading…</div>` : ""}${body}</div>`;
   }
 
   // Which categories count. Visible on the Summary: tap a category to leave it out of (or bring it back into) every figure.
@@ -437,6 +440,7 @@ export function createCash(c) {
   }
   async function onAction(el) {
     const x = el.dataset.cf, id = el.dataset.id, m = S.m, it = id ? S.items.find((q) => q.id === id) : null;
+    if (x && x.startsWith("top-")) { TOP.onAction(el); return; }
     if (x && x.startsWith("t-")) { await T.onAction(el); return; }
     if (x && x.startsWith("w-")) { await W.onAction(el); return; }
     if (x && x.startsWith("d-")) { await D.onAction(el); return; }
@@ -605,6 +609,6 @@ export function createCash(c) {
   }
 
   const hh = { S, c, esc, A, plain, money, scopeUnits, writableUnits, allUnits, canWrite, unitSel, stat, chip, viewOf, effBank, realBank, knownBanks, lastBank, ushort, uname, typeHint, typeOptions, typeByCode, field, v, unitOpts, itemRow, logRow, run, drawModal, closeModal, setDay, fx, menu, usdWarn, draftOf, draftCount, sumExpr, syncLine, typesEff, summaryPdf };
-  const W = createWeek(hh), D = createDay(hh), K = createSheet(hh), T = createThirteen(hh);
+  const W = createWeek(hh), D = createDay(hh), K = createSheet(hh), T = createThirteen(hh); hh.t13 = T; const TOP = createTop(hh);
   return { renderCash, subscribe, canSee };
 }

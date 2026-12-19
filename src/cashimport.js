@@ -72,7 +72,7 @@ export function createImport(h, T) {
         for (const r of p.rows) {
           if (!r.include || r.dupe) continue; const it = r.itemId ? S.items.find((q) => q.id === r.itemId) : null, bank = r.bank ? appBank(unit, r.bank) : h.lastBank(unit, r.kind);
           if (!bank) { notes.push(`${p.name}: “${r.party || r.description}” has no bank, not saved.`); continue; }
-          const res = await c.api().saveCfLog(A_, { unit, day: r.day, kind: r.kind, bank, amount: r.amount, currency: "ETB", party: r.party || "", description: r.description || "", typeCode: (it && it.typeCode) || r.typeCode || "", itemId: it ? it.id : "", itemCode: it ? it.code || "" : "", note: "Imported from " + p.name, fxRate: "" });
+          const res = await c.api().saveCfLog(A_, { unit, day: r.day, kind: r.kind, bank, amount: r.amount, currency: "ETB", party: r.party || "", description: r.description || "", typeCode: (it && it.typeCode) || r.typeCode || "", itemId: it ? it.id : "", itemCode: it ? it.code || "" : "", note: "Imported from " + p.name + (r.line ? ", row " + r.line : ""), fxRate: "" });
           if (res && res.error) return res; nLog++; if (it) { nLink++; touched.set(it.id, r.day); }
           undo.push(async () => { const d = await c.api().deleteCf(A_, "cf_log", res.id); if (d && d.error) return d; return it ? h.syncLine(it.id, 0, null, res.id) : d; });
         }
