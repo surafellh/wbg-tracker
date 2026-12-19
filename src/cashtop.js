@@ -1,14 +1,13 @@
 // Cash flow, "This week": the one page for top management.
-// 1. the week's plan, most urgent first (1/11, then 2/22, then 3/33), with what was paid so far;
+// 1. the week's plan, most urgent first (overdue, due today, then by day), with what was paid so far;
 // 2. plan against actual, week by week;
-// 3. daily cash movement;
+// 3. daily cash movement;   (Group Finance also gets the 13-week forecast under it)
 // 4. daily bank balance, with a check that opening + in - out = closing.
 // Nothing is typed here. It reads the lines, the daily log and the bank reports finance already keeps, and every figure opens the entries behind it.
-import { num, sum, etb, addDays, weekStart, bankAt, dateOf, isOpenAt, countsIn, bucketCode, MONTHS, DAYN } from "./cashcalc.js";
+import { num, sum, etb, addDays, weekStart, bankAt, dateOf, isOpenAt, countsIn, MONTHS, DAYN } from "./cashcalc.js";
 
 const dMini = (iso) => { if (!iso) return ""; const [, m, d] = String(iso).slice(0, 10).split("-").map(Number); return `${d} ${MONTHS[m - 1]}`; };
 const dFull = (iso) => { if (!iso) return ""; const [y, m, d] = String(iso).slice(0, 10).split("-").map(Number); return `${d} ${MONTHS[m - 1]} ${y}`; };
-const URG = { 1: "Urgent", 2: "Soon", 3: "Later" };
 const PRI = { High: 0, Normal: 1, Low: 2 };
 const isXfer = (l) => /^transfer/i.test(l.typeCode || "");   // a move between our own banks: not a collection or a payment
 
@@ -33,9 +32,11 @@ export function createTop(h) {
       const inWeek = date >= ws && date <= we, rolled = cur && date < ws && isOpenAt(it, today()) && it.status === "open" && planned > 0.5;
       if (!(inWeek || rolled || paid > 0)) continue;
       if (planned < 0.5 && paid < 0.5) continue;
-      out.push({ it, date, planned: Math.max(planned, paid), paid, left: Math.max(0, planned - paid), rolled: rolled && !inWeek });
+      const left = Math.max(0, planned - paid), td = today(), days = Math.round((Date.parse(td + "T00:00:00Z") - Date.parse(date + "T00:00:00Z")) / 864e5);
+      const urg = left < 0.5 ? { rank: 3, cls: "u3", text: "Done" } : date < td ? { rank: 0, cls: "u0", text: `Overdue ${days} day${days === 1 ? "" : "s"}` } : date === td ? { rank: 1, cls: "u1", text: "Due today" } : { rank: 2, cls: "u2", text: "Due " + DAYN[(new Date(date + "T00:00:00Z").getUTCDay() + 6) % 7] };
+      out.push({ it, date, planned: Math.max(planned, paid), paid, left, rolled: rolled && !inWeek, urg });
     }
-    return out.sort((a, b) => (a.it.bucket - b.it.bucket) || ((PRI[a.it.priority] ?? 1) - (PRI[b.it.priority] ?? 1)) || a.date.localeCompare(b.date) || b.planned - a.planned);
+    return out.sort((a, b) => (a.urg.rank - b.urg.rank) || a.date.localeCompare(b.date) || ((PRI[a.it.priority] ?? 1) - (PRI[b.it.priority] ?? 1)) || b.planned - a.planned);
   }
 
   // One day of real cash: itemized entries (own-bank transfers left out) plus what the bank reports beyond them.
@@ -59,15 +60,15 @@ export function createTop(h) {
   }
 
   // ---------- screen ----------
-  const chip = (it) => `<span class="cf13-chip u${it.bucket}" title="${esc(URG[it.bucket])}">${esc(bucketCode(it.kind, it.bucket))} ${esc(URG[it.bucket].toLowerCase())}</span>`;
+  const chip = (r) => `<span class="cf13-chip ${r.urg.cls}">${esc(r.urg.text)}</span>`;
   const link = (label, d, title) => `<button class="lnk" type="button" data-cf="top-drill" data-d="${esc(d)}" title="${esc(title || "Show the entries behind this figure")}">${label}</button>`;
   const stat = (k, v, sub) => `<div class="cf-stat"><div class="k">${esc(k)}</div><div class="v num">${v}</div>${sub ? `<div class="small muted">${sub}</div>` : ""}</div>`;
 
   function planBlock(ws, rows) {
     const part = (kind, title) => {
       const rs = rows.filter((r) => r.it.kind === kind), pl = sum(rs, (r) => r.planned), pd = sum(rs, (r) => r.paid), lf = sum(rs, (r) => r.left), open = T.all[kind], shown = open ? rs : rs.slice(0, 10);
-      const body = shown.map((r) => `<tr><td>${chip(r.it)}</td><td><b>${esc(r.it.party || r.it.description || "(no name)")}</b><div class="small muted">${esc(r.it.description && r.it.party ? r.it.description : "")}${r.rolled ? " · from an earlier week" : ""}</div></td><td class="small">${esc(r.it.priority || "")}</td><td class="small">${esc(dMini(r.date))}</td><td class="num">${mny(r.planned)}</td><td class="num">${mny(r.paid)}</td><td class="num"><b>${mny(r.left)}</b></td><td class="small">${link(esc(r.it.code || "line"), "item|" + r.it.id, "Open this line: who entered it and every payment against it")}</td></tr>`).join("");
-      return `<div class="panel" style="margin-bottom:14px"><div class="panel-head"><h2>${title}</h2><span class="small muted">${rs.length} line${rs.length === 1 ? "" : "s"} · most urgent first</span></div>
+      const body = shown.map((r) => `<tr><td>${chip(r)}</td><td><b>${esc(r.it.party || r.it.description || "(no name)")}</b><div class="small muted">${esc(r.it.description && r.it.party ? r.it.description : "")}${r.rolled ? " · from an earlier week" : ""}</div></td><td class="small">${esc(r.it.priority || "")}</td><td class="small">${esc(dMini(r.date))}</td><td class="num">${mny(r.planned)}</td><td class="num">${mny(r.paid)}</td><td class="num"><b>${mny(r.left)}</b></td><td class="small">${link(esc(r.it.code || "line"), "item|" + r.it.id, "Open this line: who entered it and every payment against it")}</td></tr>`).join("");
+      return `<div class="panel" style="margin-bottom:14px"><div class="panel-head"><h2>${title}</h2><span class="small muted">${rs.length} line${rs.length === 1 ? "" : "s"} · overdue first, then by day</span></div>
         <div class="cf-stats">${stat("Planned", mny(pl, false))}${stat(kind === "in" ? "Collected" : "Paid", mny(pd, false))}${stat(kind === "in" ? "Still to collect" : "Still to pay", mny(lf, false))}</div>
         ${rs.length ? `<div class="scroll"><table class="cf-table"><thead><tr><th>Urgency</th><th>Who</th><th>Priority</th><th>Due</th><th class="num">Planned</th><th class="num">${kind === "in" ? "Collected" : "Paid"}</th><th class="num">Left</th><th>Trace</th></tr></thead><tbody>${body}</tbody></table></div>${rs.length > 10 ? `<div class="small" style="padding:6px 12px"><button class="lnk" type="button" data-cf="top-all" data-d="${kind}">${open ? "Show fewer" : `Show all ${rs.length}`}</button></div>` : ""}` : `<div class="empty" style="padding:16px"><b>Nothing planned</b></div>`}</div>`;
     };
@@ -120,7 +121,7 @@ export function createTop(h) {
     if (k === "item") {
       const it = S.items.find((q) => q.id === a); if (!it) return "";
       const lg = logOf(it).sort((x, y) => x.day.localeCompare(y.day));
-      return `<div class="panel cf-drill" style="margin-bottom:14px"><div class="panel-head"><h2>${esc(it.code || "Line")} · ${esc(it.party || it.description || "")}</h2><span class="small muted">${it.kind === "in" ? "Collection" : "Payment"} · ${esc(bucketCode(it.kind, it.bucket))} ${esc(URG[it.bucket].toLowerCase())} · ${esc(it.priority || "Normal")} priority</span>${close}</div>
+      return `<div class="panel cf-drill" style="margin-bottom:14px"><div class="panel-head"><h2>${esc(it.code || "Line")} · ${esc(it.party || it.description || "")}</h2><span class="small muted">${it.kind === "in" ? "Collection" : "Payment"} · ${esc(it.priority || "Normal")} priority</span>${close}</div>
         <div class="cf-note">Planned <b>${esc(h.plain(etb(it, h.fx())))}</b> · due ${esc(dFull(dateFor(it)))} · ${esc(it.status || "open")}${it.settledOn ? " on " + esc(dFull(it.settledOn)) : ""}<br>Entered ${who(it) || "–"}${it.ref ? " · ref " + esc(it.ref) : ""}${it.note ? " · " + esc(it.note) : ""}</div>
         <div class="scroll"><table class="cf-table">${head}<tbody>${entryRows(lg) || '<tr><td colspan="7" class="muted" style="padding:14px">Nothing paid or collected against this line yet.</td></tr>'}</tbody></table></div></div>`;
     }
@@ -135,7 +136,7 @@ export function createTop(h) {
     const ws = wk(), we = addDays(ws, 6), rows = planLines(ws), fig = weekFig(ws), b = bankDay(ws <= today() && today() <= we ? today() : we > today() ? today() : we), outs = rows.filter((r) => r.it.kind === "out"), ins = rows.filter((r) => r.it.kind === "in");
     const nav = `<div class="cf-daybar"><span class="cf-lab">Week</span><button class="btn small" data-cf="top-shift" data-d="-1" aria-label="Previous week">‹</button><b style="margin:0 8px">${esc(dFull(ws))} – ${esc(dFull(we))}</b><button class="btn small" data-cf="top-shift" data-d="1" aria-label="Next week">›</button>${ws !== curWeek() ? '<button class="btn small" data-cf="top-week" data-d="">This week</button>' : ""}<span class="small muted" style="margin-left:10px">Monday to Sunday${h.scopeUnits().length > 1 ? " · all business units" : ""}</span></div>`;
     const head = `<div class="cf-stats">${stat("Bank balance", mny(b.closing, false), esc(dMini(b.day)) + (b.reported ? "" : " · last report"))}${stat("Payments still to make", mny(sum(outs, (r) => r.left), false), `${outs.filter((r) => r.left > 0.5).length} lines`)}${stat("Collections still due", mny(sum(ins, (r) => r.left), false), `${ins.filter((r) => r.left > 0.5).length} lines`)}${stat("Paid so far", mny(fig.out, false), "this week")}${stat("Collected so far", mny(fig.in, false), "this week")}</div>`;
-    return `${nav}${head}${drillBlock()}${planBlock(ws, rows)}${dailyBlock(ws)}${vsBlock()}`;
+    return `${nav}${head}${drillBlock()}${planBlock(ws, rows)}${dailyBlock(ws)}${vsBlock()}${h.canWrite() && h.t13 ? h.t13.renderCompact() : ""}`;
   }
 
   function onAction(el) {

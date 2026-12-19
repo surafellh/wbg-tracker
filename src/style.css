@@ -1307,5 +1307,5 @@ td.c-acc{min-width:150px}td.c-acc select,td.c-acc input{width:100%;margin-bottom
 .cf-bar{display:inline-block;height:8px;border-radius:4px}.cf-bar.plan{background:var(--track,rgba(128,128,128,.3))}.cf-bar.act{background:var(--bar,#2a6)}
 .cf-table tr.on td{background:rgba(128,128,128,.08)}
 .cf-table tr.tot td{border-top:2px solid rgba(128,128,128,.3)}
-.cf13-chip.u1{background:rgba(200,40,40,.15);color:#b42323}.cf13-chip.u2{background:rgba(220,150,0,.18);color:#8a5a00}.cf13-chip.u3{background:rgba(128,128,128,.18)}
+.cf13-chip.u0{background:rgba(200,40,40,.15);color:#b42323}.cf13-chip.u1{background:rgba(220,150,0,.2);color:#8a5a00}.cf13-chip.u2{background:rgba(128,128,128,.18)}.cf13-chip.u3{background:rgba(40,150,80,.15);color:#1f7a45}
 .cf13-chip{display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;white-space:nowrap}

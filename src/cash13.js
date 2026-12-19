@@ -132,6 +132,13 @@ export function createThirteen(h) {
     await c.saveFile(`WBG 13-week cash flow ${S.asOf}.xlsx`, await wb.xlsx.writeBuffer(), "Excel saved");
   }
 
+  // A compact 13-week table for the "This week" page (Group Finance only): opening, in, out, closing and status per week.
+  function renderCompact() {
+    const res = calc(h.scopeUnits()), fut = res.cols.filter((x) => x.k >= 1);
+    const row = (label, f, cls) => `<tr class="${cls || ""}"><td>${label}</td>${fut.map((x) => `<td class="num${x.now ? " cf13-now" : ""}">${f(x)}</td>`).join("")}</tr>`;
+    return `<div class="panel" style="margin-bottom:14px"><div class="panel-head"><h2>13-week forecast</h2><span class="small muted">Group Finance</span><button class="btn small" type="button" data-cf="view" data-v="t13" style="margin-left:auto">Open the full 13-week</button></div><div class="scroll"><table class="cf-table cf13"><thead><tr><th>Week (Mon to Sun)</th>${fut.map(head).join("")}</tr></thead><tbody>
+      ${row("Opening cash", (x) => mny(x.open, false))}${row("Cash in", (x) => mny(x.in, false))}${row("Cash out", (x) => mny(x.out, false))}${row("Closing cash", (x) => mny(x.close, false), "tot")}${row("Status", (x) => (x.status === "SHORTFALL" ? '<span class="pill s-bad">Shortfall</span>' : '<span class="pill s-done">OK</span>'))}</tbody></table></div></div>`;
+  }
   async function onAction(el) { if (el.dataset.cf.startsWith("t-imp")) { await I.onAction(el); return; } if (el.dataset.cf === "t-xlsx") await h.run(async () => { await download(); return { ok: true }; }); }
-  return { renderThirteen, onControl, onAction, onFiles: I.onFiles };
+  return { renderThirteen, renderCompact, onControl, onAction, onFiles: I.onFiles };
 }

@@ -140,9 +140,11 @@ export function createCash(c) {
   function renderCash() {
     if (!canSee()) return `<div class="cf"><div class="empty"><b>Cash flow</b>Cash flow is shown to Group Finance only.</div></div>`;
     subscribe();
-    const nav = `<div class="cf-nav"><div class="cf-tabs">${TABS.map((t) => `<button class="cf-tab${S.view === t[0] ? " on" : ""}" data-cf="view" data-v="${t[0]}">${t[1]}</button>`).join("")}</div></div>`;
+    // Top management sees only "This week". Group Finance (who can write) keeps every tab, including the 13-week forecast.
+    const fin = canWrite(), tabs = fin ? TABS : TABS.filter((t) => t[0] === "top"); if (!fin) S.view = "top";
+    const nav = tabs.length < 2 ? "" : `<div class="cf-nav"><div class="cf-tabs">${tabs.map((t) => `<button class="cf-tab${S.view === t[0] ? " on" : ""}" data-cf="view" data-v="${t[0]}">${t[1]}</button>`).join("")}</div></div>`;
     const body = { top: () => TOP.renderTop(), summary: renderSummary, t13: () => T.renderThirteen(), week: () => W.renderWeek(), coll: () => K.renderColl(), bank: () => D.renderBank(), recon: () => W.renderReconcile(), forecast: renderForecast, setup: renderSetup }[S.view]();
-    return `<div class="cf">${dayBar()}${undoBar()}${nav}${S.loaded < 3 ? `<div class="small muted cf-pad">Loading…</div>` : ""}${body}</div>`;
+    return `<div class="cf">${fin ? dayBar() : ""}${undoBar()}${nav}${S.loaded < 3 ? `<div class="small muted cf-pad">Loading…</div>` : ""}${body}</div>`;
   }
 
   // Which categories count. Visible on the Summary: tap a category to leave it out of (or bring it back into) every figure.
@@ -607,6 +609,6 @@ export function createCash(c) {
   }
 
   const hh = { S, c, esc, A, plain, money, scopeUnits, writableUnits, allUnits, canWrite, unitSel, stat, chip, viewOf, effBank, realBank, knownBanks, lastBank, ushort, uname, typeHint, typeOptions, typeByCode, field, v, unitOpts, itemRow, logRow, run, drawModal, closeModal, setDay, fx, menu, usdWarn, draftOf, draftCount, sumExpr, syncLine, typesEff, summaryPdf };
-  const W = createWeek(hh), D = createDay(hh), K = createSheet(hh), T = createThirteen(hh), TOP = createTop(hh);
+  const W = createWeek(hh), D = createDay(hh), K = createSheet(hh), T = createThirteen(hh); hh.t13 = T; const TOP = createTop(hh);
   return { renderCash, subscribe, canSee };
 }
