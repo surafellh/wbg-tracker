@@ -140,5 +140,5 @@ export function createThirteen(h) {
       ${row("Opening cash", (x) => mny(x.open, false))}${row("Cash in", (x) => mny(x.in, false))}${row("Cash out", (x) => mny(x.out, false))}${row("Closing cash", (x) => mny(x.close, false), "tot")}${row("Status", (x) => (x.status === "SHORTFALL" ? '<span class="pill s-bad">Shortfall</span>' : '<span class="pill s-done">OK</span>'))}</tbody></table></div></div>`;
   }
   async function onAction(el) { if (el.dataset.cf.startsWith("t-imp")) { await I.onAction(el); return; } if (el.dataset.cf === "t-xlsx") await h.run(async () => { await download(); return { ok: true }; }); }
-  return { renderThirteen, renderCompact, onControl, onAction, onFiles: I.onFiles };
+  return { renderThirteen, renderCompact, renderImport: I.renderPanel, onControl, onAction, onFiles: I.onFiles };
 }
