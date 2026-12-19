@@ -28,7 +28,7 @@ export function createImport(h, T) {
       else readOne(await f.arrayBuffer(), f.name);
     }
     if (!parsed.length) { c.toast(bad[0] || "No daily cash file found"); return; }
-    T.imp = { files: parsed, unit: defaultUnit(), plans: [], bad, keep: {} }; replan(); if (S.view !== "t13") S.view = "enter"; c.render();
+    T.imp = { files: parsed, unit: defaultUnit(), plans: [], bad, keep: {} }; replan(); S.view = "enter"; c.render();
   }
 
   const shortB = (n) => esc(shortBank(n || "") || "no bank");
