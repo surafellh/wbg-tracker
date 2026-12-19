@@ -6,6 +6,7 @@ import { createWeek } from "./cashweek.js";
 import { createDay } from "./cashday.js";
 import { createThirteen } from "./cash13.js";
 import { createTop } from "./cashtop.js";
+import { createEnter } from "./cashenter.js";
 import { createSheet } from "./cashsheet.js";
 import { SECTIONS, PLAN_SECTIONS, PRIORITIES, CURRENCIES, bucketCode, BUCKET_TEXT, FIN_UNITS_FALLBACK, impliedDate, num, sum, addDays, addMonths, monthOf, keyOf, periods, periodLabel, periodEnd, isOpenAt, etb, bankAt, bankDays, position, funding, timeline, byType, planByMonth, HORIZON, MONTHS } from "./cashcalc.js";
 
@@ -14,6 +15,7 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 const SHORT = { "wagwago-electric": "Wagwago Trading", trucksload: "TrucksLoad", geez: "Geez", "niyat-consultancy": "Niyat", "wanza-logistics": "Wanza" };
 const FULL = { "wagwago-electric": "Wagwago Trading (Electric and Corporate)" };
 const PRI_RANK = { High: 0, Normal: 1, Low: 2 };
+const MAIN_TABS = [["top", "This week"], ["enter", "Enter data"]];
 const TABS = [["top", "This week"], ["summary", "Summary"], ["t13", "13-week"], ["week", "Weekly plan"], ["coll", "Collections & payments"], ["bank", "Bank"], ["recon", "Reconcile"], ["forecast", "Forecast"], ["setup", "Setup"]];
 const serialToIso = (v) => { if (v === "" || v == null) return ""; if (typeof v === "number") return new Date(Math.round((v - 25569) * 864e5)).toISOString().slice(0, 10); const s = String(v).trim(); const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[0] : ""; };
 const bucketOf = (v) => { const x = parseInt(String(v).trim(), 10); return x === 1 || x === 11 ? 1 : x === 2 || x === 22 ? 2 : x === 3 || x === 33 ? 3 : 0; };
@@ -140,11 +142,12 @@ export function createCash(c) {
   function renderCash() {
     if (!canSee()) return `<div class="cf"><div class="empty"><b>Cash flow</b>Cash flow is shown to Group Finance only.</div></div>`;
     subscribe();
-    // Top management sees only "This week". Group Finance (who can write) keeps every tab, including the 13-week forecast.
-    const fin = canWrite(), tabs = fin ? TABS : TABS.filter((t) => t[0] === "top"); if (!fin) S.view = "top";
-    const nav = tabs.length < 2 ? "" : `<div class="cf-nav"><div class="cf-tabs">${tabs.map((t) => `<button class="cf-tab${S.view === t[0] ? " on" : ""}" data-cf="view" data-v="${t[0]}">${t[1]}</button>`).join("")}</div></div>`;
-    const body = { top: () => TOP.renderTop(), summary: renderSummary, t13: () => T.renderThirteen(), week: () => W.renderWeek(), coll: () => K.renderColl(), bank: () => D.renderBank(), recon: () => W.renderReconcile(), forecast: renderForecast, setup: renderSetup }[S.view]();
-    return `<div class="cf">${fin ? dayBar() : ""}${undoBar()}${nav}${S.loaded < 3 ? `<div class="small muted cf-pad">Loading…</div>` : ""}${body}</div>`;
+    // Management sees "This week" only. Group Finance also gets "Enter data"; the older views stay behind "Older views".
+    const fin = canWrite(), older = TABS.filter((t) => t[0] !== "top"), inOlder = older.some((t) => t[0] === S.view); if (!fin) S.view = "top";
+    const tabs = !fin ? [] : MAIN_TABS.concat(S.adv || inOlder ? older : []);
+    const nav = !fin ? "" : `<div class="cf-nav"><div class="cf-tabs">${tabs.map((t) => `<button class="cf-tab${S.view === t[0] ? " on" : ""}" data-cf="view" data-v="${t[0]}">${t[1]}</button>`).join("")}<button class="cf-tab" data-cf="older">${S.adv || inOlder ? "Hide older views" : "Older views"}</button></div></div>`;
+    const body = { top: () => TOP.renderTop(), enter: () => EN.renderEnter(), summary: renderSummary, t13: () => T.renderThirteen(), week: () => W.renderWeek(), coll: () => K.renderColl(), bank: () => D.renderBank(), recon: () => W.renderReconcile(), forecast: renderForecast, setup: renderSetup }[S.view]();
+    return `<div class="cf">${fin && inOlder ? dayBar() : ""}${undoBar()}${nav}${S.loaded < 3 ? `<div class="small muted cf-pad">Loading…</div>` : ""}${body}</div>`;
   }
 
   // Which categories count. Visible on the Summary: tap a category to leave it out of (or bring it back into) every figure.
@@ -349,17 +352,15 @@ export function createCash(c) {
   const unitOpts = (cur) => writableUnits().map((u) => `<option value="${esc(u)}" ${u === cur ? "selected" : ""}>${esc(uname(u))}</option>`).join("");
   const typeHint = (code) => { const t = typeByCode(code); return t ? esc((t.label && t.label !== t.code ? t.label + ". " : "") + (t.description || "")) : ""; };
 
-  function readItem() { const r = S.m.row; Object.assign(r, { unit: v("ci-unit") || r.unit, kind: v("ci-kind") || r.kind, party: v("ci-party").trim(), description: v("ci-desc").trim(), ref: v("ci-ref").trim(), typeCode: v("ci-type") === "__new__" ? r.typeCode : v("ci-type"), bucket: Number(v("ci-bucket")) || 1, amount: v("ci-amt"), total: v("ci-total"), currency: v("ci-cur") || "ETB", priority: v("ci-pri"), expected: v("ci-exp"), note: v("ci-note").trim(), status: v("ci-st") || r.status, settledOn: v("ci-sdate") }); }
+  const vo = (id, d) => (document.getElementById(id) ? v(id) : d == null ? "" : String(d));
+  function readItem() { const r = S.m.row; Object.assign(r, { unit: v("ci-unit") || r.unit, kind: v("ci-kind") || r.kind, party: v("ci-party").trim(), description: v("ci-desc").trim(), ref: vo("ci-ref", r.ref).trim(), typeCode: vo("ci-type", r.typeCode) === "__new__" ? r.typeCode : vo("ci-type", r.typeCode), bucket: Number(vo("ci-bucket", r.bucket)) || 1, amount: v("ci-amt"), total: vo("ci-total", r.total ?? ""), currency: vo("ci-cur", r.currency) || "ETB", priority: v("ci-pri"), expected: v("ci-exp"), note: v("ci-note").trim(), status: v("ci-st") || r.status, settledOn: v("ci-sdate") }); }
   function itemForm(m) {
     const r = m.row, logs = r.id ? S.log.filter((l) => l.itemId === r.id).sort((a, b) => a.day.localeCompare(b.day)) : [];
     return `<div class="panel-head"><h2>${m.isNew ? "Add a line" : "Line " + esc(r.code || "")}</h2></div><div class="xgrid">
       ${field("ci-unit", "Unit", `<select id="ci-unit" ${m.isNew ? "" : "disabled"}>${unitOpts(r.unit)}</select>`)}${field("ci-kind", "Collect or pay", `<select id="ci-kind" ${m.isNew ? "" : "disabled"}><option value="in" ${r.kind === "in" ? "selected" : ""}>Collect (money coming in)</option><option value="out" ${r.kind === "out" ? "selected" : ""}>Pay (money going out)</option></select>`)}
-      ${field("ci-party", "Customer or payee", `<input type="text" id="ci-party" value="${esc(r.party)}">`)}${field("ci-ref", "Invoice or reference no.", `<input type="text" id="ci-ref" value="${esc(r.ref)}">`)}
+      ${field("ci-party", "Who (customer or payee)", `<input type="text" id="ci-party" value="${esc(r.party)}">`)}${field("ci-exp", "Due date", `<input type="date" id="ci-exp" value="${esc(r.expected || "")}">`)}
       ${field("ci-desc", "Description", `<input type="text" id="ci-desc" value="${esc(r.description)}">`, true)}
-      ${field("ci-type", "Type", `<select id="ci-type">${typeOptions(r.kind, r.typeCode, true)}</select>${r.typeCode ? `<div class="small muted">${typeHint(r.typeCode)}</div>` : ""}`)}${field("ci-bucket", "Urgency", `<select id="ci-bucket"><option value="1" ${r.bucket === 1 ? "selected" : ""}>${bucketCode(r.kind, 1)} · this month</option><option value="2" ${r.bucket === 2 ? "selected" : ""}>${bucketCode(r.kind, 2)} · next month</option><option value="3" ${r.bucket === 3 ? "selected" : ""}>${bucketCode(r.kind, 3)} · the month after, long term</option></select>`)}
-      ${field("ci-amt", "Remaining amount", `<input type="number" id="ci-amt" min="0" step="any" value="${esc(String(r.amount ?? ""))}"><div class="small muted">What is still to be ${r.kind === "in" ? "collected" : "paid"}. Cash recorded against this line is taken off it.</div>`)}${field("ci-total", "Original total (optional)", `<input type="number" id="ci-total" min="0" step="any" value="${esc(String(r.total ?? ""))}"><div class="small muted">The full invoice amount, if you know it. It is only shown for reference.</div>`)}
-      ${field("ci-cur", "Currency", `<select id="ci-cur">${opt(CURRENCIES, r.currency)}</select>`)}
-      ${field("ci-pri", "Priority", `<select id="ci-pri">${opt(PRIORITIES, r.priority)}</select>`)}${field("ci-exp", "Expected date (optional)", `<input type="date" id="ci-exp" value="${esc(r.expected || "")}">`)}
+      ${field("ci-amt", "Amount (ETB)", `<input type="number" id="ci-amt" min="0" step="any" value="${esc(String(r.amount ?? ""))}"><div class="small muted">What is still to be ${r.kind === "in" ? "collected" : "paid"}.</div>`)}${field("ci-pri", "Priority", `<select id="ci-pri">${opt(PRIORITIES, r.priority)}</select>`)}
       ${m.isNew ? "" : field("ci-st", "Status", `<select id="ci-st"><option value="open" ${r.status === "open" ? "selected" : ""}>Open</option><option value="settled" ${r.status === "settled" ? "selected" : ""}>${r.kind === "in" ? "Collected" : "Paid"}</option><option value="written_off" ${r.status === "written_off" ? "selected" : ""}>Written off</option></select>`)}${m.isNew ? "" : field("ci-sdate", "Date settled", `<input type="date" id="ci-sdate" value="${esc(r.settledOn || "")}">`)}
       ${field("ci-note", "Note", `<textarea id="ci-note" rows="2">${esc(r.note)}</textarea>`, true)}</div>
       ${logs.length ? `<div class="small" style="margin:8px 0 4px"><b>Cash recorded against this line</b></div><div class="scroll"><table class="cf-table"><tbody>${logs.map((l) => `<tr><td>${esc(dShort(l.day))}</td><td>${esc(l.bank || "")}</td><td class="num">${money(l.amount, false)}</td><td class="cf-act2">${canWrite(l.unit) ? `<button class="btn small ghost" data-cf="log-open" data-id="${esc(l.id)}">Edit or delete</button>` : ""}</td></tr>`).join("")}<tr class="tot"><td colspan="2"><b>Done</b></td><td class="num">${money(sum(logs, (l) => l.amount), false)}</td><td></td></tr></tbody></table></div>` : ""}
@@ -441,6 +442,8 @@ export function createCash(c) {
   async function onAction(el) {
     const x = el.dataset.cf, id = el.dataset.id, m = S.m, it = id ? S.items.find((q) => q.id === id) : null;
     if (x && x.startsWith("top-")) { TOP.onAction(el); return; }
+    if (x && x.startsWith("en-")) { await EN.onAction(el); return; }
+    if (x === "older") { S.adv = !S.adv; if (!S.adv && S.view !== "top" && S.view !== "enter") S.view = "top"; c.render(); return; }
     if (x && x.startsWith("t-")) { await T.onAction(el); return; }
     if (x && x.startsWith("w-")) { await W.onAction(el); return; }
     if (x && x.startsWith("d-")) { await D.onAction(el); return; }
@@ -473,7 +476,7 @@ export function createCash(c) {
     else if (x === "item-new") { S.m = { type: "item", isNew: true, row: todayRow(S.lf.kind || "in") }; drawModal(); }
     else if (x === "item-open" && it) { S.m = { type: "item", isNew: false, row: clone(it) }; drawModal(); }
     else if (x === "item-save") {
-      readItem(); const r = m.row; if (!r.unit) { c.toast("Choose the unit"); return; } if (!r.party && !r.description) { c.toast("Write who it is from or to, or a description"); return; } if (num(r.amount) <= 0) { c.toast("Enter the remaining amount"); return; }
+      readItem(); const r = m.row; if (!r.unit) { c.toast("Choose the unit"); return; } if (!r.party && !r.description) { c.toast("Write who it is from or to, or a description"); return; } if (num(r.amount) <= 0) { c.toast("Enter the amount"); return; } if (r.status === "open" && !r.expected) { c.toast("Enter the due date"); return; }
       if (r.status !== "open" && !r.settledOn) r.settledOn = c.todayIso; if (r.status === "open") r.settledOn = "";
       if (await run(() => c.api().saveCfItem(A(), itemRow({ ...r, id: m.isNew ? undefined : r.id })), "Saved")) closeModal();
     }
@@ -566,7 +569,7 @@ export function createCash(c) {
   const main = document.getElementById("main");
   main.addEventListener("click", (e) => { if (S.cntOpen && !e.target.closest(".cf-cntdd")) { S.cntOpen = false; c.render(); } if (K.onOutside && K.onOutside(e)) return; if (e.target.closest("select,input,label")) return; const el = e.target.closest("[data-cf]"); if (el) { if (el.tagName === "A") e.preventDefault(); onAction(el); } });
   main.addEventListener("keydown", (e) => { const el = e.target.closest && e.target.closest("tr[data-cf]"); if (el && (e.key === "Enter" || e.key === " ") && !e.target.closest("select,input,button")) { e.preventDefault(); onAction(el); } });
-  main.addEventListener("change", (e) => { const t = e.target; if (t.id === "cfImportDaily") { if (t.files.length) T.onFiles(t.files); t.value = ""; return; } if (t.id === "cfUploadDay" || t.id === "cwUploadWeek" || t.id === "ckUploadWk" || t.id === "ckUploadSt") { if (t.files[0]) ({ cwUploadWeek: W.uploadWeek, ckUploadWk: K.uploadWeek, ckUploadSt: K.uploadStatus }[t.id] || D.uploadDay)(t.files[0]); t.value = ""; return; } if (!t.dataset) return; if (t.dataset.kb) { K.onBank(t); return; } if (t.dataset.kwk) { K.onWeek(t); return; } if (t.dataset.kdn) { K.onDone(t); return; } if (t.dataset.nl === "unit" || t.dataset.nl === "kind") { K.onNewChange(); return; } if (t.dataset.kd) { K.onInput(t); return; } if (t.dataset.dr) { onDraft(t); return; } if (t.dataset.cfq) onQuick(t); else if (t.dataset.cfc) onControl(t); else if (t.dataset.cff && t.dataset.cff !== "q") onFilter(t); });
+  main.addEventListener("change", (e) => { const t = e.target; if (t.id === "cfUploadPlan") { if (t.files[0]) EN.upload(t.files[0]); t.value = ""; return; } if (t.id === "cfImportDaily") { if (t.files.length) T.onFiles(t.files); t.value = ""; return; } if (t.id === "cfUploadDay" || t.id === "cwUploadWeek" || t.id === "ckUploadWk" || t.id === "ckUploadSt") { if (t.files[0]) ({ cwUploadWeek: W.uploadWeek, ckUploadWk: K.uploadWeek, ckUploadSt: K.uploadStatus }[t.id] || D.uploadDay)(t.files[0]); t.value = ""; return; } if (!t.dataset) return; if (t.dataset.kb) { K.onBank(t); return; } if (t.dataset.kwk) { K.onWeek(t); return; } if (t.dataset.kdn) { K.onDone(t); return; } if (t.dataset.nl === "unit" || t.dataset.nl === "kind") { K.onNewChange(); return; } if (t.dataset.kd) { K.onInput(t); return; } if (t.dataset.dr) { onDraft(t); return; } if (t.dataset.cfq) onQuick(t); else if (t.dataset.cfc) onControl(t); else if (t.dataset.cff && t.dataset.cff !== "q") onFilter(t); });
   const onBank = (t) => {
     const key = t.dataset.key, d = S.bd[key] || (S.bd[key] = {}), tr = t.closest("tr"), k = t.dataset.bd; d[k] = t.value;
     const g = (n) => (tr.querySelector(`[data-bd="${n}"]`) || {}).value, openCell = tr.querySelector('[data-bd="open"]'), oc = openCell ? null : tr.querySelector("td.num"), opening = openCell ? num(openCell.value) : num(String(oc ? oc.textContent : 0).replace(/,/g, "")), inn = sumExpr(g("in")), out = sumExpr(g("out"));
@@ -608,7 +611,7 @@ export function createCash(c) {
     await c.save(`Cash flow position ${asOf}.pdf`, doc.output("arraybuffer"), "PDF saved. Open it to print.");
   }
 
-  const hh = { S, c, esc, A, plain, money, scopeUnits, writableUnits, allUnits, canWrite, unitSel, stat, chip, viewOf, effBank, realBank, knownBanks, lastBank, ushort, uname, typeHint, typeOptions, typeByCode, field, v, unitOpts, itemRow, logRow, run, drawModal, closeModal, setDay, fx, menu, usdWarn, draftOf, draftCount, sumExpr, syncLine, typesEff, summaryPdf };
-  const W = createWeek(hh), D = createDay(hh), K = createSheet(hh), T = createThirteen(hh); hh.t13 = T; const TOP = createTop(hh);
+  const hh = { S, c, esc, A, plain, money, scopeUnits, writableUnits, allUnits, canWrite, unitSel, stat, chip, viewOf, effBank, realBank, knownBanks, lastBank, ushort, uname, typeHint, typeOptions, typeByCode, field, v, unitOpts, itemRow, logRow, todayRow, run, drawModal, closeModal, setDay, fx, menu, usdWarn, draftOf, draftCount, sumExpr, syncLine, typesEff, summaryPdf };
+  const W = createWeek(hh), D = createDay(hh), K = createSheet(hh), T = createThirteen(hh); hh.t13 = T; const TOP = createTop(hh), EN = createEnter(hh);
   return { renderCash, subscribe, canSee };
 }

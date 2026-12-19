@@ -1,4 +1,4 @@
-// Cash flow, "This week": the one page for top management.
+// Cash flow, "This week": the one page for top management: what is due and expected this week, the daily cash movement and the daily bank balance.
 // 1. the week's plan, most urgent first (overdue, due today, then by day), with what was paid so far;
 // 2. plan against actual, week by week;
 // 3. daily cash movement;   (Group Finance also gets the 13-week forecast under it)
@@ -64,38 +64,30 @@ export function createTop(h) {
   const link = (label, d, title) => `<button class="lnk" type="button" data-cf="top-drill" data-d="${esc(d)}" title="${esc(title || "Show the entries behind this figure")}">${label}</button>`;
   const stat = (k, v, sub) => `<div class="cf-stat"><div class="k">${esc(k)}</div><div class="v num">${v}</div>${sub ? `<div class="small muted">${sub}</div>` : ""}</div>`;
 
+  // Payments and money expected: one clear table each, most urgent first.
   function planBlock(ws, rows) {
-    const part = (kind, title) => {
-      const rs = rows.filter((r) => r.it.kind === kind), pl = sum(rs, (r) => r.planned), pd = sum(rs, (r) => r.paid), lf = sum(rs, (r) => r.left), open = T.all[kind], shown = open ? rs : rs.slice(0, 10);
-      const body = shown.map((r) => `<tr><td>${chip(r)}</td><td><b>${esc(r.it.party || r.it.description || "(no name)")}</b><div class="small muted">${esc(r.it.description && r.it.party ? r.it.description : "")}${r.rolled ? " · from an earlier week" : ""}</div></td><td class="small">${esc(r.it.priority || "")}</td><td class="small">${esc(dMini(r.date))}</td><td class="num">${mny(r.planned)}</td><td class="num">${mny(r.paid)}</td><td class="num"><b>${mny(r.left)}</b></td><td class="small">${link(esc(r.it.code || "line"), "item|" + r.it.id, "Open this line: who entered it and every payment against it")}</td></tr>`).join("");
-      return `<div class="panel" style="margin-bottom:14px"><div class="panel-head"><h2>${title}</h2><span class="small muted">${rs.length} line${rs.length === 1 ? "" : "s"} · overdue first, then by day</span></div>
-        <div class="cf-stats">${stat("Planned", mny(pl, false))}${stat(kind === "in" ? "Collected" : "Paid", mny(pd, false))}${stat(kind === "in" ? "Still to collect" : "Still to pay", mny(lf, false))}</div>
-        ${rs.length ? `<div class="scroll"><table class="cf-table"><thead><tr><th>Urgency</th><th>Who</th><th>Priority</th><th>Due</th><th class="num">Planned</th><th class="num">${kind === "in" ? "Collected" : "Paid"}</th><th class="num">Left</th><th>Trace</th></tr></thead><tbody>${body}</tbody></table></div>${rs.length > 10 ? `<div class="small" style="padding:6px 12px"><button class="lnk" type="button" data-cf="top-all" data-d="${kind}">${open ? "Show fewer" : `Show all ${rs.length}`}</button></div>` : ""}` : `<div class="empty" style="padding:16px"><b>Nothing planned</b></div>`}</div>`;
+    const part = (kind, title, hint, lbl) => {
+      const rs = rows.filter((r) => r.it.kind === kind), lf = sum(rs, (r) => r.left), open = T.all[kind], shown = open ? rs : rs.slice(0, 12);
+      const body = shown.map((r) => `<tr><td>${chip(r)}</td><td><b>${esc(r.it.party || r.it.description || "(no name)")}</b>${r.it.priority === "High" ? ' <span class="pill s-bad">High</span>' : ""}<div class="small muted">${esc(r.it.description && r.it.party ? r.it.description : "")}${r.rolled ? " · from an earlier week" : ""}</div></td><td class="small">${esc(dMini(r.date))}</td><td class="num">${mny(r.planned)}</td><td class="num">${mny(r.paid)}</td><td class="num"><b>${mny(r.left)}</b></td><td class="small">${link("Trace", "item|" + r.it.id, "Who entered it and every payment against it")}</td></tr>`).join("");
+      return `<div class="panel" style="margin-bottom:14px"><div class="panel-head"><h2>${title}</h2><span class="small muted">${rs.length ? hint : "Nothing planned for this week"}</span></div>
+        ${rs.length ? `<div class="scroll"><table class="cf-table"><thead><tr><th>Urgency</th><th>Who</th><th>Due</th><th class="num">Planned</th><th class="num">${lbl}</th><th class="num">Left</th><th></th></tr></thead><tbody>${body}<tr class="tot"><td colspan="3"><b>Total</b></td><td class="num"><b>${mny(sum(rs, (r) => r.planned), false)}</b></td><td class="num"><b>${mny(sum(rs, (r) => r.paid), false)}</b></td><td class="num"><b>${mny(lf, false)}</b></td><td></td></tr></tbody></table></div>
+        ${rs.length > 12 ? `<div class="pad"><button class="btn small ghost" data-cf="top-all" data-d="${kind}">${open ? "Show the top 12" : "Show all " + rs.length}</button></div>` : ""}` : ""}</div>`;
     };
-    return part("out", "Payments planned this week") + part("in", "Collections planned this week");
+    return part("out", "Payments due this week", "Most urgent first", "Paid") + part("in", "Money expected this week", "Most urgent first", "Received");
   }
 
-  function vsBlock() {
-    const cw = curWeek(), list = [-5, -4, -3, -2, -1, 0, 1, 2].map((k) => addDays(cw, k * 7)), maxV = Math.max(1, ...list.flatMap((w) => { const p = planLines(w), a = weekFig(w); return [sum(p.filter((r) => r.it.kind === "out"), (r) => r.planned), a.out, sum(p.filter((r) => r.it.kind === "in"), (r) => r.planned), a.in]; }));
-    const bar = (v, cls) => `<span class="cf-bar ${cls}" style="width:${Math.max(1, Math.round((v / maxV) * 100))}%"></span>`;
-    const rows = list.map((w) => {
-      const p = planLines(w), pIn = sum(p.filter((r) => r.it.kind === "in"), (r) => r.planned), pOut = sum(p.filter((r) => r.it.kind === "out"), (r) => r.planned), a = weekFig(w), fut = w > cw, on = w === wk();
-      return `<tr${on ? ' class="on"' : ""}><td><button class="lnk" type="button" data-cf="top-week" data-d="${w}">${esc(dMini(w))} – ${esc(dMini(addDays(w, 6)))}</button>${w === cw ? ' <span class="small muted">this week</span>' : ""}</td>
-        <td class="num">${mny(pOut)}</td><td class="num">${fut ? '<span class="muted">–</span>' : mny(a.out)}</td><td class="num">${mny(pIn)}</td><td class="num">${fut ? '<span class="muted">–</span>' : mny(a.in)}</td>
-        <td style="min-width:120px">${bar(pOut, "plan")}<br>${fut ? "" : bar(a.out, "act")}</td></tr>`;
-    }).join("");
-    return `<div class="panel" style="margin-bottom:14px"><div class="panel-head"><h2>Plan against actual</h2><span class="small muted">Click a week to open it. Light bar: planned payments. Dark bar: paid.</span></div><div class="scroll"><table class="cf-table"><thead><tr><th>Week (Mon to Sun)</th><th class="num">Payments planned</th><th class="num">Paid</th><th class="num">Collections planned</th><th class="num">Collected</th><th>Payments</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
-  }
-
+  // One table for the week: what came in, what went out, and where the bank stood at the end of each day.
   function dailyBlock(ws) {
     const days = [0, 1, 2, 3, 4, 5, 6].map((k) => addDays(ws, k)), figs = days.map((d) => (d <= today() ? dayFig(d) : null)), bks = days.map((d) => (d <= today() ? bankDay(d) : null));
-    const mv = days.map((d, i) => { const f = figs[i]; return `<tr><td><b>${DAYN[i]}</b> <span class="small muted">${esc(dMini(d))}</span></td>${f ? `<td class="num">${f.in || f.entries.length ? link(mny(f.in), "day|" + d + "|in") : mny(0)}</td><td class="num">${f.out || f.entries.length ? link(mny(f.out), "day|" + d + "|out") : mny(0)}</td><td class="num">${mny(f.in - f.out, false)}</td>` : '<td class="num muted">–</td><td class="num muted">–</td><td class="num muted">–</td>'}</tr>`; }).join("");
+    const rows = days.map((d, i) => {
+      const f = figs[i], b = bks[i], name = `<b>${DAYN[i]}</b> <span class="small muted">${esc(dMini(d))}</span>`;
+      if (!f) return `<tr><td>${name}</td><td class="num muted">–</td><td class="num muted">–</td><td class="num muted">–</td><td></td></tr>`;
+      const flag = !b.reported ? `<span class="pill s-bad" title="No bank report for this day. The balance shown is the last one reported.">No bank report</span>` : Math.abs(b.diff) > 1 ? `<span class="pill s-bad" title="Opening + in − out is not the closing balance">Does not add up</span>` : (f.xIn || f.xOut) ? `<span class="pill s-bad" title="The bank shows more cash than the entries list. Click the amount to see.">Not fully listed</span>` : "";
+      return `<tr><td>${name}</td><td class="num">${f.in || f.entries.length ? link(mny(f.in), "day|" + d + "|in") : mny(0)}</td><td class="num">${f.out || f.entries.length ? link(mny(f.out), "day|" + d + "|out") : mny(0)}</td><td class="num">${b.has ? link("<b>" + mny(b.closing, false) + "</b>", "bank|" + d, "Show each bank for this day") : '<span class="muted">–</span>'}</td><td>${flag}</td></tr>`;
+    }).join("");
     const tIn = sum(figs.filter(Boolean), (f) => f.in), tOut = sum(figs.filter(Boolean), (f) => f.out);
-    const bk = days.map((d, i) => { const b = bks[i]; if (!b) return `<tr><td><b>${DAYN[i]}</b> <span class="small muted">${esc(dMini(d))}</span></td><td class="num muted">–</td><td class="num muted">–</td><td></td></tr>`;
-      const state = !b.reported ? `<span class="pill s-bad" title="No bank report for this day. The balance shown is the last one reported.">No report</span>` : Math.abs(b.diff) > 1 ? `<span class="pill s-bad" title="Opening + in − out is not the closing balance">Off by ${esc(Math.round(Math.abs(b.diff)).toLocaleString("en-US"))}</span>` : `<span class="pill s-done">Adds up</span>`;
-      return `<tr><td><b>${DAYN[i]}</b> <span class="small muted">${esc(dMini(d))}</span></td><td class="num">${b.has ? link(mny(b.closing, false), "bank|" + d, "Show each bank for this day") : '<span class="muted">–</span>'}</td><td class="num">${b.reported ? mny(b.opening, false) : '<span class="muted">–</span>'}</td><td>${state}</td></tr>`; }).join("");
-    return `<div class="grid2 even" style="margin-bottom:14px"><div class="panel"><div class="panel-head"><h2>Daily cash movement</h2><span class="small muted">Own-bank transfers left out</span></div><div class="scroll"><table class="cf-table"><thead><tr><th>Day</th><th class="num">In</th><th class="num">Out</th><th class="num">Net</th></tr></thead><tbody>${mv}<tr class="tot"><td><b>Week</b></td><td class="num"><b>${mny(tIn, false)}</b></td><td class="num"><b>${mny(tOut, false)}</b></td><td class="num"><b>${mny(tIn - tOut, false)}</b></td></tr></tbody></table></div></div>
-      <div class="panel"><div class="panel-head"><h2>Daily bank balance</h2><span class="small muted">All banks, end of day</span></div><div class="scroll"><table class="cf-table"><thead><tr><th>Day</th><th class="num">Closing</th><th class="num">Opening</th><th>Check</th></tr></thead><tbody>${bk}</tbody></table></div>${trend()}</div></div>`;
+    return `<div class="panel" style="margin-bottom:14px"><div class="panel-head"><h2>Daily cash movement and bank balance</h2><span class="small muted">Transfers between our own banks are left out. Click a figure to see the entries.</span></div>
+      <div class="scroll"><table class="cf-table"><thead><tr><th>Day</th><th class="num">Cash in</th><th class="num">Cash out</th><th class="num">Bank balance, end of day</th><th></th></tr></thead><tbody>${rows}<tr class="tot"><td><b>Week so far</b></td><td class="num"><b>${mny(tIn, false)}</b></td><td class="num"><b>${mny(tOut, false)}</b></td><td class="num"><b>${mny(tIn - tOut, false)}</b> <span class="small muted">net</span></td><td></td></tr></tbody></table></div>${trend()}</div>`;
   }
 
   // closing balance of the last 30 days, drawn as a plain line
@@ -133,10 +125,10 @@ export function createTop(h) {
   }
 
   function renderTop() {
-    const ws = wk(), we = addDays(ws, 6), rows = planLines(ws), fig = weekFig(ws), b = bankDay(ws <= today() && today() <= we ? today() : we > today() ? today() : we), outs = rows.filter((r) => r.it.kind === "out"), ins = rows.filter((r) => r.it.kind === "in");
-    const nav = `<div class="cf-daybar"><span class="cf-lab">Week</span><button class="btn small" data-cf="top-shift" data-d="-1" aria-label="Previous week">‹</button><b style="margin:0 8px">${esc(dFull(ws))} – ${esc(dFull(we))}</b><button class="btn small" data-cf="top-shift" data-d="1" aria-label="Next week">›</button>${ws !== curWeek() ? '<button class="btn small" data-cf="top-week" data-d="">This week</button>' : ""}<span class="small muted" style="margin-left:10px">Monday to Sunday${h.scopeUnits().length > 1 ? " · all business units" : ""}</span></div>`;
-    const head = `<div class="cf-stats">${stat("Bank balance", mny(b.closing, false), esc(dMini(b.day)) + (b.reported ? "" : " · last report"))}${stat("Payments still to make", mny(sum(outs, (r) => r.left), false), `${outs.filter((r) => r.left > 0.5).length} lines`)}${stat("Collections still due", mny(sum(ins, (r) => r.left), false), `${ins.filter((r) => r.left > 0.5).length} lines`)}${stat("Paid so far", mny(fig.out, false), "this week")}${stat("Collected so far", mny(fig.in, false), "this week")}</div>`;
-    return `${nav}${head}${drillBlock()}${planBlock(ws, rows)}${dailyBlock(ws)}${vsBlock()}${h.canWrite() && h.t13 ? h.t13.renderCompact() : ""}`;
+    const ws = wk(), we = addDays(ws, 6), rows = planLines(ws), upto = we > today() ? today() : we, b = bankDay(ws > today() ? today() : upto), outs = rows.filter((r) => r.it.kind === "out"), ins = rows.filter((r) => r.it.kind === "in");
+    const nav = `<div class="cf-daybar"><span class="cf-lab">Week</span><button class="btn small" data-cf="top-shift" data-d="-1" aria-label="Previous week">‹</button><b style="margin:0 8px">${esc(dFull(ws))} – ${esc(dFull(we))}</b><button class="btn small" data-cf="top-shift" data-d="1" aria-label="Next week">›</button>${ws !== curWeek() ? `<button class="btn small" data-cf="top-week" data-d="">This week</button>` : '<span class="small muted">This week, Monday to Sunday</span>'}</div>`;
+    const head = `<div class="cf-stats">${stat("Bank balance", mny(b.closing, false), esc(dMini(b.day)) + (b.reported ? "" : " · last report"))}${stat("Payments still due", mny(sum(outs, (r) => r.left), false), `${outs.filter((r) => r.left > 0.5).length} of ${outs.length} lines`)}${stat("Money still expected", mny(sum(ins, (r) => r.left), false), `${ins.filter((r) => r.left > 0.5).length} of ${ins.length} lines`)}</div>`;
+    return `${nav}${head}${drillBlock()}${planBlock(ws, rows)}${dailyBlock(ws)}`;
   }
 
   function onAction(el) {
