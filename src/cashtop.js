@@ -13,7 +13,7 @@ const isXfer = (l) => /^transfer/i.test(l.typeCode || "");   // a move between o
 
 export function createTop(h) {
   const { S, c, esc } = h, mny = h.money;
-  const T = (S.top = { ws: "", drill: null, all: { in: false, out: false } });
+  const T = (S.top = { ws: "", cal: false, cm: "", drill: null, all: { in: false, out: false } });
   const today = () => c.todayIso;
   const wk = () => T.ws || weekStart(today());
   const curWeek = () => weekStart(today());
@@ -33,7 +33,7 @@ export function createTop(h) {
       if (!(inWeek || rolled || paid > 0)) continue;
       if (planned < 0.5 && paid < 0.5) continue;
       const left = Math.max(0, planned - paid), td = today(), days = Math.round((Date.parse(td + "T00:00:00Z") - Date.parse(date + "T00:00:00Z")) / 864e5);
-      const urg = left < 0.5 ? { rank: 3, cls: "u3", text: "Done" } : date < td ? { rank: 0, cls: "u0", text: `Overdue ${days} day${days === 1 ? "" : "s"}` } : date === td ? { rank: 1, cls: "u1", text: "Due today" } : { rank: 2, cls: "u2", text: "Due " + DAYN[(new Date(date + "T00:00:00Z").getUTCDay() + 6) % 7] };
+      const past = we < td, urg = left < 0.5 ? { rank: 3, cls: "u3", text: "Done" } : past ? { rank: 0, cls: "u0", text: "Not " + (it.kind === "in" ? "collected" : "paid") } : date < td ? { rank: 0, cls: "u0", text: `Overdue ${days} day${days === 1 ? "" : "s"}` } : date === td ? { rank: 1, cls: "u1", text: "Due today" } : { rank: 2, cls: "u2", text: "Due " + DAYN[(new Date(date + "T00:00:00Z").getUTCDay() + 6) % 7] };
       out.push({ it, date, planned: Math.max(planned, paid), paid, left, rolled: rolled && !inWeek, urg });
     }
     return out.sort((a, b) => (a.urg.rank - b.urg.rank) || a.date.localeCompare(b.date) || ((PRI[a.it.priority] ?? 1) - (PRI[b.it.priority] ?? 1)) || b.planned - a.planned);
@@ -124,9 +124,20 @@ export function createTop(h) {
     return "";
   }
 
+
+  // ---------- calendar: pick any day to see its week ----------
+  const have = () => new Set(S.bank.filter((b) => h.scopeUnits().includes(b.unit)).map((b) => b.day));
+  function calendar() {
+    const ws = wk(), we = addDays(ws, 6), m0 = T.cm || (T.drill || ws).slice(0, 7), [y, m] = m0.split("-").map(Number), first = `${y}-${String(m).padStart(2, "0")}-01`, pad = (new Date(first + "T00:00:00Z").getUTCDay() + 6) % 7, days = new Date(Date.UTC(y, m, 0)).getUTCDate(), rep = have(), cells = [];
+    for (let i = 0; i < pad; i++) cells.push("<span></span>");
+    for (let d = 1; d <= days; d++) { const iso = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`, inWk = iso >= ws && iso <= we; cells.push(`<button type="button" class="cf-cal-d${inWk ? " on" : ""}${iso === today() ? " today" : ""}${iso > today() ? " fut" : ""}" data-cf="top-pick" data-d="${iso}" title="${esc(dFull(iso))}${rep.has(iso) ? " · bank report" : ""}">${d}${rep.has(iso) ? '<i class="dot"></i>' : ""}</button>`); }
+    const ym = (k) => { const dt = new Date(Date.UTC(y, m - 1 + k, 1)); return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}`; };
+    return `<div class="cf-cal"><div class="cf-cal-h"><button class="btn small" data-cf="top-cm" data-d="${ym(-1)}" aria-label="Previous month">‹</button><b>${MONTHS[m - 1]} ${y}</b><button class="btn small" data-cf="top-cm" data-d="${ym(1)}" aria-label="Next month">›</button></div><div class="cf-cal-g">${["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map((x) => `<span class="small muted">${x}</span>`).join("")}${cells.join("")}</div><div class="small muted">Click a day to open its week. The dot marks a day with a bank report.</div></div>`;
+  }
+
   function renderTop() {
     const ws = wk(), we = addDays(ws, 6), rows = planLines(ws), upto = we > today() ? today() : we, b = bankDay(ws > today() ? today() : upto), outs = rows.filter((r) => r.it.kind === "out"), ins = rows.filter((r) => r.it.kind === "in");
-    const nav = `<div class="cf-daybar"><span class="cf-lab">Week</span><button class="btn small" data-cf="top-shift" data-d="-1" aria-label="Previous week">‹</button><b style="margin:0 8px">${esc(dFull(ws))} – ${esc(dFull(we))}</b><button class="btn small" data-cf="top-shift" data-d="1" aria-label="Next week">›</button>${ws !== curWeek() ? `<button class="btn small" data-cf="top-week" data-d="">This week</button>` : '<span class="small muted">This week, Monday to Sunday</span>'}</div>`;
+    const nav = `<div class="cf-daybar"><span class="cf-lab">Week</span><button class="btn small" data-cf="top-shift" data-d="-1" aria-label="Previous week">‹</button><b style="margin:0 8px">${esc(dFull(ws))} – ${esc(dFull(we))}</b><button class="btn small" data-cf="top-shift" data-d="1" aria-label="Next week">›</button><button class="btn small" data-cf="top-cal">${T.cal ? "Hide calendar" : "Calendar"}</button>${ws !== curWeek() ? `<button class="btn small" data-cf="top-week" data-d="">Back to this week</button>` : '<span class="small muted">This week, Monday to Sunday</span>'}</div>${T.cal ? calendar() : ""}${ws !== curWeek() ? `<div class="cf-note">You are looking at ${ws < curWeek() ? "a past" : "a coming"} week.</div>` : ""}`;
     const head = `<div class="cf-stats">${stat("Bank balance", mny(b.closing, false), esc(dMini(b.day)) + (b.reported ? "" : " · last report"))}${stat("Payments still due", mny(sum(outs, (r) => r.left), false), `${outs.filter((r) => r.left > 0.5).length} of ${outs.length} lines`)}${stat("Money still expected", mny(sum(ins, (r) => r.left), false), `${ins.filter((r) => r.left > 0.5).length} of ${ins.length} lines`)}</div>`;
     return `${nav}${head}${drillBlock()}${planBlock(ws, rows)}${dailyBlock(ws)}`;
   }
@@ -134,6 +145,7 @@ export function createTop(h) {
   function onAction(el) {
     const x = el.dataset.cf, d = el.dataset.d;
     if (x === "top-shift") T.ws = addDays(wk(), 7 * Number(d)); else if (x === "top-week") { T.ws = d || ""; T.drill = null; } else if (x === "top-drill") T.drill = T.drill === d ? null : d;
+    else if (x === "top-cal") T.cal = !T.cal; else if (x === "top-cm") T.cm = d; else if (x === "top-pick") { T.ws = weekStart(d) === curWeek() ? "" : weekStart(d); T.drill = d <= today() ? d : null; T.cm = d.slice(0, 7); }
     else if (x === "top-close") T.drill = null; else if (x === "top-all") T.all[d] = !T.all[d];
     c.render();
   }
