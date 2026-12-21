@@ -5,6 +5,7 @@
 import { cashView, cashWrite } from "./access.js";
 import { createTop } from "./cashtop.js";
 import { createEnter } from "./cashenter.js";
+import { createGrid } from "./cashgrid.js";
 import { createImport } from "./cashimport.js";
 import { PRIORITIES, FIN_UNITS_FALLBACK, num, sum, MONTHS } from "./cashcalc.js";
 
@@ -34,7 +35,7 @@ export function createCash(c) {
   let subs = [];
   function subscribe() {
     if (!c.db() || subs.length || !canSee()) return;
-    const on = (col, key, order, fn) => c.db().collection(col).orderBy(order).limit(10000).onSnapshot((snap) => { const arr = fn ? fn(snap) : snap.docs.map((d) => ({ id: d.id, ...d.data() })); if (key === "items" || key === "log") { S[key + "All"] = arr; S[key] = arr.filter((x) => !x.deletedAt); } else S[key] = arr; S.loaded++; if (state.tab === "cashflow" && !S.m && !S.busy) c.render(); }, () => { S.loaded++; });
+    const on = (col, key, order, fn) => c.db().collection(col).orderBy(order).limit(10000).onSnapshot((snap) => { const arr = fn ? fn(snap) : snap.docs.map((d) => ({ id: d.id, ...d.data() })); if (key === "items" || key === "log") { S[key + "All"] = arr; S[key] = arr.filter((x) => !x.deletedAt); } else S[key] = arr; S.loaded++; if (state.tab === "cashflow" && !S.m && !S.busy && !(GR && GR.editing())) c.render(); }, () => { S.loaded++; });
     subs = [on("cftypes", "types", "sort"), on("cfitems", "items", "createdAt"), on("cfbank", "bank", "day"), on("cflog", "log", "day"),
       on("cfsettings", "settings", "updatedAt", (snap) => Object.fromEntries(snap.docs.map((d) => [d.id, d.data().value])))];
   }
@@ -163,6 +164,7 @@ export function createCash(c) {
   async function onAction(el) {
     const x = el.dataset.cf, id = el.dataset.id, m = S.m;
     if (x && x.startsWith("top-")) { TOP.onAction(el); return; }
+    if (x && x.startsWith("g-")) { GR.onAction(el); return; }
     if (x && x.startsWith("en-")) { await EN.onAction(el); return; }
     if (x && x.startsWith("t-imp")) { await I.onAction(el); return; }
     if (x === "view") { S.view = el.dataset.v; c.render(); }
@@ -209,7 +211,7 @@ export function createCash(c) {
   function onControl(el) {
     const k = el.dataset.cfc;
     if (k && k.startsWith("t13imp")) { I.onControl(el); c.render(); return; }
-    if (k === "endday") { if (el.value) EN.setDay(el.value); return; }
+    if (k === "grfrom") { GR.setFrom(el.value); return; }
     c.render();
   }
 
@@ -221,11 +223,16 @@ export function createCash(c) {
     if (t.id === "cfImportDaily") { if (t.files.length) I.onFiles(t.files); t.value = ""; return; }
     if (t.dataset && t.dataset.cfc) onControl(t);
   });
+  main.addEventListener("input", (e) => { if (e.target.dataset && e.target.dataset.g) GR.onInput(e.target); });
+  main.addEventListener("paste", (e) => { if (e.target.dataset && e.target.dataset.g) GR.onPaste(e); });
+  main.addEventListener("keydown", (e) => { if (e.target.dataset && e.target.dataset.g) GR.onKey(e); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && S.m) closeModal(); });
 
-  const hh = { S, c, esc, A, plain, money, scopeUnits, writableUnits, allUnits, canWrite, viewOf, realBank, knownBanks, lastBank, ushort, uname, itemRow, todayRow, run, drawModal, closeModal, fx, syncLine, typesEff };
+  const hh = { S, c, esc, A, plain, money, scopeUnits, writableUnits, allUnits, canWrite, viewOf, realBank, knownBanks, lastBank, ushort, uname, itemRow, logRow, todayRow, run, drawModal, closeModal, fx, syncLine, typesEff };
   const T = { imp: null }, I = createImport(hh, T);
   hh.imp = I;
+  const GR = createGrid(hh);
+  hh.grid = GR;
   const TOP = createTop(hh), EN = createEnter(hh);
   return { renderCash, subscribe, canSee };
 }
