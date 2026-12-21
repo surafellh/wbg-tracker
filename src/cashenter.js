@@ -10,19 +10,8 @@ const dMini = (iso) => { if (!iso) return ""; const [, m, d] = String(iso).slice
 
 export function createEnter(h) {
   const { S, c, esc } = h, A = h.A, mny = h.money;
-  const E = (S.enter = { more: 30, day: "" });
+  const E = (S.enter = { more: 30 });
   const today = () => c.todayIso;
-
-  // ---------- the plan lines ----------
-  const openLines = () => S.items.filter((it) => it.status === "open" && h.writableUnits().includes(it.unit)).sort((a, b) => String(a.expected || "9999").localeCompare(String(b.expected || "9999")) || (b.kind === "out" ? 1 : 0) - (a.kind === "out" ? 1 : 0));
-  function planCard() {
-    const rows = openLines(), shown = rows.slice(0, E.more), multi = h.writableUnits().length > 1;
-    const body = shown.map((it) => `<tr><td class="small">${esc(dMini(it.expected))}${it.expected && String(it.expected).slice(0, 10) < today() ? ' <span class="pill s-bad">Overdue</span>' : ""}</td><td>${it.kind === "in" ? "Collect" : "Pay"}</td>${multi ? `<td class="small">${esc(h.ushort(it.unit))}</td>` : ""}<td><b>${esc(it.party || it.description || "(no name)")}</b><div class="small muted">${esc(it.party && it.description ? it.description : "")}</div></td><td class="num">${mny(h.viewOf(it, today()).left, false)}</td><td class="small">${esc(it.priority || "")}</td><td><button class="btn small ghost" data-cf="item-open" data-id="${esc(it.id)}">Edit</button></td></tr>`).join("");
-    return `<section class="cf-card"><div class="cf-split"><h3>1. The plan: what to collect and what to pay</h3></div>
-      <div class="small muted">Every line needs a due date. The "This week" page shows the lines due this week, and any unpaid line from an earlier week. Add a line by hand, or fill the Excel sheet and upload it.</div>
-      <div class="toolbar"><button class="btn primary small" data-cf="en-add" data-v="out">+ A payment</button><button class="btn primary small" data-cf="en-add" data-v="in">+ Money expected</button><button class="btn small" data-cf="en-dl">Download Excel sheet</button><button class="btn small" data-cf="en-pick">Upload the filled sheet</button><input type="file" id="cfUploadPlan" accept=".xlsx,.xls" hidden></div>
-      ${rows.length ? `<div class="scroll"><table class="cf-table"><thead><tr><th>Due</th><th></th>${multi ? "<th>Unit</th>" : ""}<th>Who</th><th class="num">Left</th><th>Priority</th><th></th></tr></thead><tbody>${body}</tbody></table></div>${rows.length > shown.length ? `<div class="pad"><button class="btn small ghost" data-cf="en-more">Show more (${rows.length - shown.length} more)</button></div>` : ""}` : `<div class="empty small">No open lines yet. Add this week's payments and expected money to start.</div>`}</section>`;
-  }
 
   // ---------- daily files ----------
   function missingDays() {
@@ -41,25 +30,11 @@ export function createEnter(h) {
   }
 
 
-  // ---------- correct one day by hand ----------
-  const lastDay = () => { const d = [...new Set(S.bank.map((b) => b.day))].sort(); return d[d.length - 1] || today(); };
-  function setDay(d) { E.day = d; c.render(); }
-  function dayCard() {
-    const D = E.day || lastDay(), us = h.writableUnits(), logs = S.log.filter((l) => l.day === D && us.includes(l.unit)).sort((a, b) => a.kind.localeCompare(b.kind) || String(a.bank).localeCompare(String(b.bank))), banks = S.bank.filter((b) => b.day === D && us.includes(b.unit)).sort((a, b) => String(a.bank).localeCompare(String(b.bank))), multi = us.length > 1;
-    const lrows = logs.map((l) => `<tr><td>${l.kind === "in" ? "In" : "Out"}</td>${multi ? `<td class="small">${esc(h.ushort(l.unit))}</td>` : ""}<td>${esc(l.bank || "")}</td><td>${esc(l.party || l.description || "")}${l.typeCode ? ` <span class="small muted">${esc(l.typeCode)}</span>` : ""}</td><td class="num">${mny(l.amount, false)}</td><td><button class="btn small ghost" data-cf="log-open" data-id="${esc(l.id)}">Edit</button></td></tr>`).join("");
-    const brows = banks.map((b) => `<tr>${multi ? `<td class="small">${esc(h.ushort(b.unit))}</td>` : ""}<td>${esc(b.bank)}</td><td class="num">${mny(b.opening, false)}</td><td class="num">${mny(b.inflow, false)}</td><td class="num">${mny(b.outflow, false)}</td><td class="num"><b>${mny(b.closing, false)}</b></td><td><button class="btn small ghost" data-cf="bank-open" data-id="${esc(b.id)}">Edit</button></td></tr>`).join("");
-    return `<section class="cf-card"><div class="cf-split"><h3>3. Correct one day</h3></div>
-      <div class="small muted">Fix a single entry or bank balance, or add one that is missing. Days already saved are skipped by the daily file import, so corrections are made here.</div>
-      <div class="toolbar"><label class="small muted">Day <input type="date" data-cfc="endday" value="${esc(D)}"></label><button class="btn small" data-cf="log-new" data-day="${esc(D)}">+ Cash entry</button><button class="btn small" data-cf="bank-new" data-day="${esc(D)}">+ Bank balance</button></div>
-      <div class="small" style="margin-top:6px"><b>Cash entries on ${esc(dFull(D))}</b></div>
-      ${logs.length ? `<div class="scroll"><table class="cf-table"><thead><tr><th></th>${multi ? "<th>Unit</th>" : ""}<th>Bank</th><th>Who</th><th class="num">Amount</th><th></th></tr></thead><tbody>${lrows}</tbody></table></div>` : '<div class="small muted">None on this day.</div>'}
-      <div class="small" style="margin-top:6px"><b>Bank balances on ${esc(dFull(D))}</b></div>
-      ${banks.length ? `<div class="scroll"><table class="cf-table"><thead><tr>${multi ? "<th>Unit</th>" : ""}<th>Bank</th><th class="num">Opening</th><th class="num">In</th><th class="num">Out</th><th class="num">Closing</th><th></th></tr></thead><tbody>${brows}</tbody></table></div>` : '<div class="small muted">None on this day.</div>'}</section>`;
-  }
-
   function renderEnter() {
     if (!h.canWrite()) return `<div class="cf-body"><div class="empty"><b>Enter data</b>Only Group Finance enters cash data.</div></div>`;
-    return `<div class="cf-body">${planCard()}${dailyCard()}${dayCard()}</div>`;
+    const days = [...new Set(S.bank.map((b) => b.day))].sort(), last = days[days.length - 1], miss = missingDays();
+    return `<div class="cf-body"><div class="cf-card"><div class="toolbar"><button class="btn small" data-cf="t-imp-pick">Import daily files</button><input type="file" id="cfImportDaily" accept=".xlsx,.xls,.zip" multiple hidden><button class="btn small" data-cf="en-dl">Download Excel sheet for the plan</button><button class="btn small" data-cf="en-pick">Upload the filled plan sheet</button><input type="file" id="cfUploadPlan" accept=".xlsx,.xls" hidden></div>
+      <div class="small">${last ? `Latest bank report: <b>${esc(dFull(last))}</b>.` : "No bank report yet."}${miss.length ? ` <span class="neg">No file for: ${miss.map((d) => esc(dMini(d))).join(", ")}.</span>` : last ? " No missing days in the last two weeks." : ""}</div>${h.imp ? h.imp.renderPanel() : ""}</div>${h.grid.render()}</div>`;
   }
 
   // ---------- the Excel sheet ----------
@@ -97,10 +72,9 @@ export function createEnter(h) {
 
   async function onAction(el) {
     const x = el.dataset.cf;
-    if (x === "en-add") { S.m = { type: "item", isNew: true, row: h.todayRow(el.dataset.v) }; h.drawModal(); }
-    else if (x === "en-dl") await download();
+    if (x === "en-dl") await download();
     else if (x === "en-pick") { const i = document.getElementById("cfUploadPlan"); if (i) i.click(); }
     else if (x === "en-more") { E.more += 30; c.render(); }
   }
-  return { renderEnter, onAction, upload, setDay };
+  return { renderEnter, onAction, upload };
 }
