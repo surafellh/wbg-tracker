@@ -158,6 +158,7 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
   const isAll = () => state.editUnit === ALL;
   const hasDraft = () => !!(state.draft || state.allDrafts);
   state.allDrafts = null; state.dirtyUnits = new Set(); state.showLists = false;
+  state.sup = { key: "", mode: "", rows: [], stale: false };   // support done for a unit (business unit view) or acceptance of a function's tasks
 
   function subscribePlans(){
     if (!db) return;
@@ -167,7 +168,7 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
     unsubPlans = db.collection("plans").where("week","==",state.week).onSnapshot(snap => {
       const next = {};
       snap.docs.forEach(d => { const v = d.data(); if (v && v.unit) next[v.unit] = v; });
-      state.plans = next; state.plansLoaded = true;
+      state.plans = next; state.plansLoaded = true; state.sup.stale = true;
       if (state.editUnit && !hasDraft() && !state.dirty) loadDraft();
       if (state.draft && state.editUnit && !isAll()) {
         const remote = next[state.editUnit];
@@ -402,7 +403,7 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
     sel.forEach(x => {
       const t = clone(x.t), past = t.due && t.due < todayIso;
       const base = overallOf(t), started = base > 0 || (t.status && t.status !== "Not started");   // what is already done becomes the starting point; this week counts only the rest
-      state.draft.tasks.push({ ...t, id: uid(), carried: true, carriedCount: (t.carriedCount || 0) + 1, prevStatus: t.status || "", prevPct: typeof t.pct === "number" ? t.pct : null, basePct: base > 0 && base < 100 ? base : 0, status: started ? "In progress" : "Not started", pct: started ? 0 : null, blockedSince: "", completedAt: "",
+      state.draft.tasks.push({ ...t, acc: "", accBy: "", accAt: "", id: uid(), carried: true, carriedCount: (t.carriedCount || 0) + 1, prevStatus: t.status || "", prevPct: typeof t.pct === "number" ? t.pct : null, basePct: base > 0 && base < 100 ? base : 0, status: started ? "In progress" : "Not started", pct: started ? 0 : null, blockedSince: "", completedAt: "",
         due: past ? "" : (t.due || ""), notes: [t.notes, `Carried from ${fmt(x.wk || b.week)} week${past ? ` (was due ${fmt(t.due)})` : ""}`].filter(Boolean).join(" | ") });
     });
     if (sel.length) { state.dirty = true; state.dirtyUnits.add(state.editUnit); }
@@ -1162,7 +1163,7 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
       wChip(u, t), goalChip(u, t),
       t.owner ? `<span class="who" title="Owner">${esc(t.owner)}</span>` : "",
       hasTgt(t) ? `<span class="pill s-none" title="Actual against target">${esc(String(t.actual ?? 0))} / ${esc(String(t.target))} ${esc(t.measure || "")}</span>` : "",
-      (isFn(u) && t.forUnit && t.forUnit !== "internal") ? `<span class="pill ${t.acc === "Accepted" ? "s-done" : t.acc === "Not accepted" ? "s-bad" : "s-none"}" title="Done for ${esc(unitName(t.forUnit))}">${esc(unitName(t.forUnit))}${t.acc === "Accepted" ? " ✓" : ""}</span>` : "",
+      (isFn(u) && t.forUnit && t.forUnit !== "internal") ? (() => { const A = accOf(u, t); return `<span class="pill ${A.acc === "Accepted" ? "s-done" : A.acc === "Not accepted" ? "s-bad" : "s-none"}" title="Done for ${esc(unitName(t.forUnit))}">${esc(unitName(t.forUnit))}${A.acc === "Accepted" ? " ✓" : ""}</span>`; })() : "",
       (t.depUnit || t.dep) ? `<span class="mi" title="Depends on ${esc(depText(t))}">${ico(IC.link)}</span>` : "",
       t.notes ? `<span class="mi" title="${esc(t.notes)}">${ico(IC.note)}</span>` : "",
       nEv ? `<span class="mi" title="${nEv} file${nEv === 1 ? "" : "s"} attached">${ico(IC.clip)}${nEv}</span>` : "",
@@ -1577,6 +1578,40 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
     });
     return out;
   }
+  // ----- support the function units do for a business unit: shown under its own plan, never counted in it -----
+  const supKey = () => `${state.week}|${state.editUnit}`;
+  const supRows = () => (state.sup.mode === "for" && state.sup.key === supKey() && state.editUnit && !isAll()) ? state.sup.rows : [];
+  const supOnlyNow = () => !!pf().supOnly && supRows().length > 0;
+  function ensureSupport(){
+    if (!db || !(state.tab === "plan" || state.tab === "update") || !state.editUnit || !state.plansLoaded) return;
+    const all = isAll(), key = all ? `${state.week}|${ALL}` : supKey(), mode = all || isFn(state.editUnit) ? "acc" : "for";
+    if (state.sup.key === key && state.sup.mode === mode && !state.sup.stale) return;
+    const same = state.sup.key === key && state.sup.mode === mode;
+    state.sup = { key, mode, rows: same ? state.sup.rows : [], stale: false };
+    const wk = state.week, fns = all ? sortedUnits().filter(x => isFn(x.id)).map(x => x.id) : [state.editUnit];
+    const job = mode === "for" ? api.readSupportFor(auth(), wk, state.editUnit) : Promise.all(fns.map(f => api.readAcceptance(auth(), wk, f).then(r => (Array.isArray(r) ? r : []).map(x => ({ ...x, fn: f })))).concat([])).then(a => a.flat());
+    Promise.resolve(job).then(rows => { if (state.sup.key !== key) return; state.sup = { key, mode, rows: Array.isArray(rows) ? rows : [], stale: false }; render(); }).catch((e) => { console.error("support", e); if (state.sup.key === key) state.sup = { key, mode, rows: [], stale: false }; });
+  }
+  async function saveAccept(fn, id, status, by){
+    const r = await api.saveSupportAccept(auth(), state.week, fn, id, status, by);
+    if (r && r.error) toast(r.error === "not_done" ? "That task is not marked Done yet" : errText(r)); else toast(status ? "Recorded" : "Acceptance cleared");
+    state.sup.stale = true; render();
+  }
+  const supBtn = () => { const n = supRows().length; return n ? `<button class="btn${pf().supOnly ? " primary" : ""}" type="button" data-supfilter aria-pressed="${!!pf().supOnly}" title="Show only the support other units are doing for ${esc(unitName(state.editUnit))} this week">Support only (${n})</button>` : ""; };
+  function supportPanel(u){
+    const rows = supRows(); if (!rows.length) return "";
+    const can = canLead(u), pct = r => { const t = r.task; return t.status === "Done" || (typeof t.pct === "number" && t.pct >= 100) ? 100 : (typeof t.pct === "number" ? t.pct : 0); };
+    const nAcc = rows.filter(r => r.acc === "Accepted").length;
+    const body = rows.map(r => {
+      const t = r.task, done = pct(r) >= 100, key = esc(r.fn + "|" + t.id);
+      const accCellHtml = !done ? `<span class="small muted">Waiting for ${esc(unitName(r.fn))} to finish</span>`
+        : can ? `<select data-sup="${key}" aria-label="Accepted?"><option value="">Waiting</option><option ${sel(r.acc === "Accepted")}>Accepted</option><option ${sel(r.acc === "Not accepted")}>Not accepted</option></select><input type="text" data-supby="${key}" value="${esc(r.by || "")}" placeholder="Accepted by (name)" aria-label="Accepted by" maxlength="60">${r.on ? `<div class="small muted">${esc(fmt(r.on))}</div>` : ""}`
+        : r.acc ? `<span class="pill ${r.acc === "Accepted" ? "s-done" : "s-bad"}">${esc(r.acc)}</span>${r.by ? `<div class="small muted">by ${esc(r.by)}${r.on ? " · " + esc(fmt(r.on)) : ""}</div>` : ""}` : `<span class="small muted">Waiting for ${esc(unitName(u))} to accept</span>`;
+      return `<tr><td class="small"><b>${esc(unitName(r.fn))}</b></td><td>${t.priority === "High" ? '<span class="hi-dot" title="High priority"></span>' : ""}${esc(t.title)}${t.carried ? ` <span class="tag">carried${(t.carriedCount || 1) > 1 ? " " + t.carriedCount + " weeks" : ""}</span>` : ""}${t.outcome ? `<div class="small muted">Outcome: ${esc(t.outcome)}</div>` : ""}</td><td class="small">${esc(t.owner || "")}</td><td class="num small">${esc(fmt(t.due))}</td><td><span class="pill ${statusClass(t.status)}">${esc(t.status || "No status")}</span></td><td class="num small"><div class="bar" title="${pct(r)}%"><i style="width:${pct(r)}%"></i></div>${pct(r)}%</td><td class="c-acc">${accCellHtml}</td></tr>`;
+    }).join("");
+    return `<div class="sup-sec" style="margin:16px 0 4px"><div class="panel-head" style="padding:0 16px"><div><h3 style="margin:0">Support from other units · ${esc(weekLabel(state.week))}</h3><div class="small muted">Work other units are doing for ${esc(unitName(u))}. Progress comes from them. It is not part of this unit's plan, task count or score. ${can ? "Once a task is done, record whether it was accepted." : ""}</div></div><span class="small muted">${rows.length} task${rows.length === 1 ? "" : "s"} · ${nAcc} accepted</span></div>
+      <div class="scroll"><table><thead><tr><th>Unit doing it</th><th>Task</th><th>Owner</th><th>Due</th><th>Status</th><th>Progress</th><th>Accepted?</th></tr></thead><tbody>${body}</tbody></table></div></div>`;
+  }
   function planFilterBar(deptList, shown, total, extra){
     const f = pf(), on = f.q || f.pri || f.st || f.dep, wm = wMin(), n = weightScale();
     const o = (k, label, arr) => `<select class="in sm${f[k] ? " on" : ""}" data-pfl="${k}" aria-label="${label}"><option value="">${label}: any</option>${arr.map(x => `<option value="${esc(x[0])}" ${f[k] === x[0] ? "selected" : ""}>${esc(x[1])}</option>`).join("")}</select>`;
@@ -1616,7 +1651,7 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
     const lvlSeg = `<div class="seg" role="tablist" aria-label="List level"><button type="button" role="tab" data-lvl="tasks" aria-selected="${pf().lvl !== "deliv"}">All tasks</button><button type="button" role="tab" data-lvl="deliv" aria-selected="${pf().lvl === "deliv"}">By deliverable</button></div>`;
     const planMode = state.tab === "plan", fin = !planMode && pf().kind === "fin";
     const kindSeg = `<div class="seg" role="tablist" aria-label="Kind of work"><button type="button" role="tab" data-kind="all" aria-selected="${!planMode && pf().kind === "all"}">All</button><button type="button" role="tab" data-kind="ops" aria-selected="${!fin && pf().kind !== "mkt" && pf().kind !== "all"}">Operational</button><button type="button" role="tab" data-kind="fin" aria-selected="${fin}">Financial</button>${unitOf(state.editUnit).type === "Business unit" ? `<button type="button" role="tab" data-kind="mkt" aria-selected="${!planMode && pf().kind === "mkt"}">Marketing</button>` : ""}</div>`;
-    const bar1 = `<div class="plan-bar">${pick}<div class="toolbar">${planMode ? "" : kindSeg}${/* deliverables are hidden for now */ ""}</div></div>`;
+    const bar1 = `<div class="plan-bar">${pick}<div class="toolbar">${planMode ? "" : kindSeg}${/* deliverables are hidden for now */ ""}${isAll() || !state.editUnit ? "" : supBtn()}</div></div>`;
     if (!state.editUnit || !hasDraft()) return `${topRow}<div class="panel">${bar1}<div class="empty"><b>Choose your unit to start</b>Pick your function or business unit. Anyone can view; to update, sign in with your name and your unit's PIN (the name button at the top). Then update status, % complete, notes and evidence as the week goes on.</div></div>`;
     const warn = state.remoteChanged ? `<div class="banner warn" style="margin:12px 16px 0">Someone else saved ${isAll() ? "one of these plans" : "this plan"} while you were editing. Saving adds your changes on top of theirs. <button class="btn" id="reloadRemote" style="margin-left:6px">Drop mine and load theirs</button></div>` : "";
     const submitLbl = past && !isAppr() ? "Request update" : isAll() ? "Save all changes" : "Save plan";
@@ -1661,8 +1696,8 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
     const deptList = [...new Set([...(u.departments || []), ...d.tasks.map(t => t.dept).filter(Boolean)])].sort();
     const vis = visibleRows(d.tasks);
     const prog = us.total ? ` · ${us.done} done · ${us.avg}% overall` : "";
-    return `${lead}${topRow}${planMode ? remBox && `<div class="pstrip">${remBox}</div>` : scoreCard(d.tasks, remBox)}<div class="panel">${bar1}${planFilterBar(deptList, vis.length, d.tasks.length, prog)}${state.showLists && ed && canLead(state.editUnit) ? renderLists() : ""}${access}${warn}${requestsPanel(state.editUnit)}${ed ? carryBanner() : ""}${listHint}
-      ${ownerDatalist(state.editUnit)}${d.tasks.length ? (vis.length ? `<div class="scroll edit-scroll"><table class="edit-table">${editHead()}<tbody>${vis.map(r => taskRowHtml(state.editUnit, d.tasks[r.i], r.i, r.ind)).join("")}${fin ? finTotal(vis.map(r => d.tasks[r.i])) : ""}</tbody></table></div>` : (fin && !pf().q && !pf().pri && !pf().st && !pf().dep ? `<div class="empty"><b>No financial lines yet</b>Add revenue lines in Next plan or Monthly plan with the category Financial, and they appear here to fill in the actual.</div>` : noMatch)) : `<div class="empty"><b>No tasks yet for ${esc(unitName(state.editUnit))}</b>${ed ? "Add this week's tasks, or bring forward unfinished ones." : "Nothing entered for this week."}</div>`}
+    return `${lead}${topRow}${planMode ? remBox && `<div class="pstrip">${remBox}</div>` : scoreCard(d.tasks, remBox)}<div class="panel">${bar1}${supOnlyNow() ? "" : planFilterBar(deptList, vis.length, d.tasks.length, prog)}${state.showLists && ed && canLead(state.editUnit) ? renderLists() : ""}${access}${warn}${requestsPanel(state.editUnit)}${ed ? carryBanner() : ""}${listHint}
+      ${ownerDatalist(state.editUnit)}${supOnlyNow() ? "" : d.tasks.length ? (vis.length ? `<div class="scroll edit-scroll"><table class="edit-table">${editHead()}<tbody>${vis.map(r => taskRowHtml(state.editUnit, d.tasks[r.i], r.i, r.ind)).join("")}${fin ? finTotal(vis.map(r => d.tasks[r.i])) : ""}</tbody></table></div>` : (fin && !pf().q && !pf().pri && !pf().st && !pf().dep ? `<div class="empty"><b>No financial lines yet</b>Add revenue lines in Next plan or Monthly plan with the category Financial, and they appear here to fill in the actual.</div>` : noMatch)) : `<div class="empty"><b>No tasks yet for ${esc(unitName(state.editUnit))}</b>${ed ? "Add this week's tasks, or bring forward unfinished ones." : "Nothing entered for this week."}</div>`}${supportPanel(state.editUnit)}
       ${planMode ? "" : `<div class="reports">
         <div><label for="f-wins">Key results this week</label><textarea id="f-wins" data-r="wins" placeholder="What was achieved" ${rdis}>${esc(d.wins)}</textarea></div>
         <div><label for="f-blockers">Blockers and issues</label><textarea id="f-blockers" data-r="blockers" placeholder="What is stopping progress" ${rdis}>${esc(d.blockers)}</textarea></div>
@@ -1812,7 +1847,7 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
     main.innerHTML = html;
     growAll();
     if (active) { const el = document.getElementById(active); if (el && el.focus) { el.focus(); if (el.setSelectionRange && el.type==="text") { const n = el.value.length; try { el.setSelectionRange(n,n); } catch(e){} } } }
-    fillPeople(); fetchCarry(); fetchNext(); if (state.tab === "mplan") loadMp(); syncStick();
+    fillPeople(); fetchCarry(); fetchNext(); ensureSupport(); if (state.tab === "mplan") loadMp(); syncStick();
     if (state.panel) renderPanel();
     if (state.pendingOpen && state.plansLoaded && state.pendingOpen.week === state.week) { const po = state.pendingOpen; state.pendingOpen = null; const hit = ((state.plans[po.unit] || {}).tasks || []).find(t => t.ref === po.ref); if (hit) { state.panel = { u: po.unit, id: hit.id }; renderPanel(); } else toast("This task was not found in that week."); }
     if (state.pendingPanel && (state.tab === "update" || state.tab === "plan")) { const pp = state.pendingPanel; state.pendingPanel = null; if (panelDraft(pp.u) && panelDraft(pp.u).tasks.some(x => x.id === pp.id)) { state.panel = { u: pp.u, id: pp.id }; renderPanel(); } }
@@ -2275,6 +2310,7 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
     }
     if (t.dataset.acttab) { state.actTab = t.dataset.acttab; render(); return; }
     if (t.dataset.lvl) { pf().lvl = t.dataset.lvl; render(); return; }
+    if (t.dataset.supfilter !== undefined) { pf().supOnly = !pf().supOnly; render(); return; }
     if (t.dataset.kind) { pf().kind = t.dataset.kind; render(); return; }
     if (t.dataset.mpm !== undefined) { const [yy, mm] = t.dataset.mpm.split("-").map(Number); mpGuard("Changing the month", () => { state.mp.Y = yy; state.mp.m = mm; state.mp.key = ""; state.mp.dirty = false; render(); }); return; }
     if (t.dataset.mpv) { const v = t.dataset.mpv; if (v !== state.mp.view) mpGuard("Switching view", () => { state.mp.view = v; state.mp.key = ""; state.mp.dirty = false; render(); }); return; }
@@ -2438,6 +2474,11 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
   main.addEventListener("change", e => {
     const el = e.target;
     if (el.dataset.pfl) { pf()[el.dataset.pfl] = el.value; render(); return; }
+    if (el.dataset.sup || el.dataset.supby) {
+      const k = el.dataset.sup || el.dataset.supby, [fn, ...rest] = k.split("|"), id = rest.join("|"), q = a => main.querySelector(`[data-${a}="${CSS.escape(k)}"]`), st = q("sup"), nm = q("supby");
+      if (!st || (!st.value && el.dataset.supby)) return;   // a name alone changes nothing until a verdict is chosen
+      saveAccept(fn, id, st.value, nm ? nm.value : ""); return;
+    }
     if (el.dataset.pu) {
       const [pid, k] = el.dataset.pu.split("|"), q = x => document.querySelector(`[data-pu="${CSS.escape(pid)}|${x}"]`);
       if (k === "unit") q("departments").innerHTML = DEPT_OPTS(el.value, []);
@@ -2510,9 +2551,7 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
     if (f==="pts") { const w = Math.round(Number(el.value)); if (isFinite(w) && w > 1) task.pts = Math.min(w, weightScale()); else delete task.pts; return true; }
     if (f==="weight") { const w = Number(el.value); task.weight = isFinite(w) && w > 0 ? w : 1; return false; }
     if (f==="parent") { task.parent = el.value; return true; }
-    if (f==="forUnit") { task.forUnit = el.value; if (!el.value || el.value === "internal") { task.acc = ""; task.accBy = ""; task.accAt = ""; } return true; }
-    if (f==="acc") { task.acc = el.value; task.accAt = el.value ? todayIso : ""; return true; }
-    if (f==="accBy") { task.accBy = el.value.trim(); if (task.accBy && !task.acc) { task.acc = "Accepted"; task.accAt = todayIso; return true; } return false; }
+    if (f==="forUnit") { task.forUnit = el.value; task.acc = ""; task.accBy = ""; task.accAt = ""; return true; }   // acceptance belongs to the unit the work was done for, so a new unit starts again
     task[f] = el.value;
     if (f==="status") { statusSideEffects(task); return true; }
     return false;
@@ -2711,7 +2750,7 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
           ${ed ? `<div><label class="btn small ev-add">📎 Attach<input type="file" multiple accept="${EVIDENCE.accept}" id="pnFile" hidden></label></div>` : ""}</div>
         ${isFn(u) ? `<div class="pf acc-box"><span class="small muted">Support work: who it was for and whether they accepted it</span><div class="pgrid2">
           ${fld("Done for", `<select id="p-for" data-pf="forUnit" ${dis}>${accOpts(u, t.forUnit || "")}</select>`)}
-          ${t.forUnit && t.forUnit !== "internal" ? `${fld("Accepted?", `<select id="p-acc" data-pf="acc" ${dis}><option value="">Waiting</option><option ${sel(t.acc === "Accepted")}>Accepted</option><option ${sel(t.acc === "Not accepted")}>Not accepted</option></select>`)}${fld("Accepted by", `<input type="text" id="p-accby" data-pf="accBy" value="${esc(t.accBy || "")}" placeholder="Name of the person in that unit" maxlength="60" ${dis}>`)}` : ""}
+          ${t.forUnit && t.forUnit !== "internal" ? fld("Accepted by " + unitName(t.forUnit), (() => { const A = accOf(u, t); return A.acc ? `<b>${A.acc === "Accepted" ? "Accepted" : "Not accepted"}</b>${A.by ? " by " + esc(A.by) : ""}${A.on ? " · " + esc(fmt(A.on)) : ""}` : `<span class="muted">${doneT(t) ? "Waiting for " + esc(unitName(t.forUnit)) + " to accept" : "That unit accepts it once the task is done"}</span>`; })()) : ""}
         </div></div>` : ""}
         ${fld("Note", `<textarea class="grow" rows="2" id="p-notes" data-pf="notes" placeholder="One line on where it stands" ${dis}>${esc(t.notes || "")}</textarea>`)}
         <details class="more-d" data-pd="more" ${pnState.more ? "open" : ""}><summary>More details <span class="small muted">outcome, owner, due date, type, links</span></summary>
@@ -3098,12 +3137,15 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
   const accCol = () => state.tab !== "plan" && pf().kind !== "fin" && (isAll() || (state.editUnit && isFn(state.editUnit)));
   const COLS = () => accCol() ? 8 : 7;
   const accOpts = (u, cur) => `<option value="">Not set</option><option value="internal" ${sel(cur === "internal")}>Internal (no unit)</option>${sortedUnits().filter(x => x.id !== u).map(x => `<option value="${esc(x.id)}" ${sel(x.id === cur)}>${esc(x.name)}</option>`).join("")}`;
+  // the verdict on a function's task is the business unit's: read from the support table, falling back to the old fields typed inside the plan
+  const accOf = (u, t) => { const r = state.sup.mode === "acc" && state.sup.rows.find(x => x.fn === u && x.id === t.id); return r ? { acc: r.acc || "", by: r.by || "", on: r.on || "" } : { acc: t.acc || "", by: t.accBy || "", on: t.accAt || "" }; };
   function accCell(u, t, ed){
     if (!isFn(u)) return `<td class="c-acc" data-l="Done for"></td>`;
     const forTxt = t.forUnit === "internal" ? "Internal" : t.forUnit ? esc(unitName(t.forUnit)) : "";
-    if (!ed) return `<td class="c-acc" data-l="Done for">${forTxt ? `<b>${forTxt}</b>` : '<span class="muted">–</span>'}${t.acc ? `<div class="small">${t.acc === "Accepted" ? "Accepted" : "Not accepted"}${t.accBy ? " by " + esc(t.accBy) : ""}${t.accAt ? " · " + esc(fmt(t.accAt)) : ""}</div>` : (t.forUnit && t.forUnit !== "internal" && doneT(t) ? '<div class="small muted">Waiting for acceptance</div>' : "")}</td>`;
-    const sup = t.forUnit && t.forUnit !== "internal";
-    return `<td class="c-acc" data-l="Done for"><select id="t-for-${t.id}" data-f="forUnit" aria-label="Done for which unit">${accOpts(u, t.forUnit || "")}</select>${sup ? `<select id="t-acc-${t.id}" data-f="acc" aria-label="Accepted?"><option value="">Waiting</option><option ${sel(t.acc === "Accepted")}>Accepted</option><option ${sel(t.acc === "Not accepted")}>Not accepted</option></select><input type="text" id="t-accby-${t.id}" data-f="accBy" value="${esc(t.accBy || "")}" placeholder="Accepted by (name)" aria-label="Accepted by" maxlength="60">` : ""}</td>`;
+    const sup = t.forUnit && t.forUnit !== "internal", A = accOf(u, t);
+    const verdict = !sup ? "" : A.acc ? `<div class="small">${A.acc === "Accepted" ? "Accepted" : "Not accepted"}${A.by ? " by " + esc(A.by) : ""}${A.on ? " · " + esc(fmt(A.on)) : ""}</div>` : (doneT(t) ? `<div class="small muted">Waiting for ${esc(unitName(t.forUnit))} to accept</div>` : "");
+    if (!ed) return `<td class="c-acc" data-l="Done for">${forTxt ? `<b>${forTxt}</b>` : '<span class="muted">–</span>'}${verdict}</td>`;
+    return `<td class="c-acc" data-l="Done for"><select id="t-for-${t.id}" data-f="forUnit" aria-label="Done for which unit">${accOpts(u, t.forUnit || "")}</select>${verdict}</td>`;
   }
   const taskRow = (t,i) => [i+1, titleOut(t), t.dept||"", t.owner||"", fmt(t.due), t.priority||"", t.prevStatus||"", t.status||"No status", typeof t.pct==="number" ? t.pct+"%" : "", fmt(t.completedAt||""), [t.notes||"", depText(t) && "Depends on " + depText(t), (t.ev||[]).length ? `${t.ev.length} evidence file(s)` : ""].filter(Boolean).join("\n")];
   // PDF: every field of a task, in its own labelled column (landscape A4)
