@@ -307,6 +307,9 @@ function createSupabaseData() {
     log: (auth, entry) => rpc("wbg_log", { p_auth: auth, p_entry: entry }),
     restoreBackup: (auth, backup) => rpc("wbg_restore_backup", { p_auth: auth, p_backup: backup }),
     saveSupport: (auth, row) => rpc("wbg_save_support", { p_auth: auth, p_row: row }),
+    readSupportFor: (auth, week, unit) => rpcq("wbg_read_support", { p_week: week, p_for: unit }),
+    readAcceptance: (auth, week, fn) => rpcq("wbg_read_acceptance", { p_week: week, p_function: fn }),
+    saveSupportAccept: (auth, week, fn, task, status, by) => rpc("wbg_save_support_accept", { p_week: week, p_function: fn, p_task: task, p_status: status || "", p_by: by || "" }),
     deleteSupport: (auth, id) => rpc("wbg_delete_support", { p_auth: auth, p_id: id }),
     saveFeedback: (auth, row) => rpc("wbg_save_feedback", { p_auth: auth, p_row: row }),
     deleteFeedback: (auth, id) => rpc("wbg_delete_feedback", { p_auth: auth, p_id: id }),
@@ -584,6 +587,29 @@ function createLocalData() {
       (b.plans || []).forEach((p) => put("plans", { ...p }, auth.name));
       addActivity(auth.name, "", "", { action: "restore", summary: `Restored from backup file: ${(b.units || []).length} units, ${(b.plans || []).length} plans` });
       return ok({ units: (b.units || []).length, plans: (b.plans || []).length });
+    },
+    // ----- support done for other units: the unit it was done for accepts it -----
+    async readSupportFor(auth, week, unit) {
+      const acc = read("wbg_local_supacc") || {};
+      const out = [];
+      getStore("plans").filter((p) => p.week === week && p.unit !== unit).forEach((p) => (p.tasks || []).forEach((t) => { if (t.forUnit === unit) { const s = acc[`${week}|${p.unit}|${t.id}`]; const own = s && s.forUnit === unit; out.push({ fn: p.unit, task: { id: t.id, ref: t.ref || "", title: t.title || "", outcome: t.outcome || "", owner: t.owner || "", dept: t.dept || "", due: t.due || "", priority: t.priority || "", status: t.status || "", pct: typeof t.pct === "number" ? t.pct : null, completedAt: t.completedAt || "", carried: !!t.carried, carriedCount: t.carriedCount || 0 }, acc: own ? s.status : (t.acc || ""), by: own ? s.by : (t.accBy || ""), on: own ? s.on : (t.accAt || "") }); } }));
+      return out;
+    },
+    async readAcceptance(auth, week, fn) {
+      const acc = read("wbg_local_supacc") || {};
+      const p = getStore("plans").find((x) => x.week === week && x.unit === fn);
+      return ((p && p.tasks) || []).filter((t) => t.forUnit && t.forUnit !== "internal").map((t) => { const s = acc[`${week}|${fn}|${t.id}`]; const own = s && s.forUnit === t.forUnit; return { id: t.id, for: t.forUnit, acc: own ? s.status : (t.acc || ""), by: own ? s.by : (t.accBy || ""), on: own ? s.on : (t.accAt || "") }; });
+    },
+    saveSupportAccept(auth, week, fn, task, status, by) {
+      const p = getStore("plans").find((x) => x.week === week && x.unit === fn), t = p && (p.tasks || []).find((x) => x.id === task);
+      if (!t) return err("not_found");
+      if (!t.forUnit || t.forUnit === "internal") return err("bad_request");
+      if (!(isAppr(auth) || leadOk(auth, t.forUnit))) return err("not_allowed");
+      if (status && !(t.status === "Done" || (typeof t.pct === "number" && t.pct >= 100))) return err("not_done");
+      const acc = read("wbg_local_supacc") || {};
+      acc[`${week}|${fn}|${task}`] = { forUnit: t.forUnit, status: status || "", by: status ? (by || "").trim().slice(0, 60) : "", on: status ? new Date().toISOString().slice(0, 10) : "" };
+      write("wbg_local_supacc", acc); notify("plans");
+      return ok({ ok: true });
     },
     saveSupport(auth, row) {
       const fn = row.function || ""; if (!fn) return err("bad_request");
