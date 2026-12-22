@@ -8,7 +8,7 @@ import { createData, configError, planFromRow, EVIDENCE, fileType, IS_TEST_ENV, 
 import { startGate } from "./gate.js";
 import { wavg, ptsOf, hasPts, weightsOf, weightScale, watchMin, canSetWeight, canSeeWeight, weightSee } from "./weights.js";
 import { groupTasks, rollupOf, rolledPlan, leafPlan, leafTasks, parentChoices, weightOf } from "./rollup.js";
-import { ROLES, ROLE_LABEL, ROLE_HELP, baseRole, isAdmin, unitMember, unitLead, deptOk, canUndo, canFeedback, canReplyFeedback, canEditDepartments, roleText, canDecide, STAGE_LABEL, matrixOn, fullEdit, canSave, canDiscuss, decidesAny, isSuper, canAdminAny, canAdminPeople, canAdminSettings, canAdminBackups, activityAll } from "./access.js";
+import { ROLES, ROLE_LABEL, ROLE_HELP, baseRole, isAdmin, unitMember, unitLead, deptOk, canUndo, canFeedback, canReplyFeedback, deptOnlyFor, canEditDepartments, roleText, canDecide, STAGE_LABEL, matrixOn, fullEdit, canSave, canDiscuss, decidesAny, isSuper, canAdminAny, canAdminPeople, canAdminSettings, canAdminBackups, activityAll } from "./access.js";
 import { assess, actions as ceoActions, letter as ceoLetter, INTERNAL, fmtD, addDaysIso } from "./ceoaction.js";
 import { createHelp } from "./help.js";
 import { GUIDES_VERSION } from "./guides.js";
@@ -373,7 +373,7 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
     const rows = snap.docs.map(d => d.data()).filter(v => v && v.unit === unit).sort((a, b) => a.week < b.week ? 1 : -1);
     const seen = new Map();
     rows.forEach(p => allRealTasks(p).forEach(t => { const k = t.ref || norm(t.title); if (!seen.has(k)) seen.set(k, { t, wk: p.week }); }));
-    const mine = x => !(me && ["manager", "staff"].includes(me.role)) || deptOk(me, unit, x.t.dept || "");   // managers and staff can only carry their own departments' tasks
+    const mine = x => !(me && (me.deptOnly || ["manager", "staff"].includes(me.role))) || deptOk(me, unit, x.t.dept || "");   // managers and staff can only carry their own departments' tasks
     return [...seen.values()].filter(x => x.t.status !== "Done" && x.t.status !== "Closed" && mine(x));
   }
   async function openBf(){
@@ -1084,7 +1084,7 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
   function deptOptions(u, t){
     const list = [...(unitOf(u).departments || [])];
     if (t.dept && !list.includes(t.dept)) list.unshift(t.dept);
-    return `<option value="">${list.length ? "Choose department" : "No department"}</option>` + (isAppr() || isLenient() ? list : list.filter(d => d === t.dept || (me.departments || []).includes(d))).map(d => `<option ${d===t.dept?"selected":""}>${esc(d)}</option>`).join("") + (mayDepts(u) ? `<option value="__new__">＋ Add a department…</option>` : "");
+    return `<option value="">${list.length ? "Choose department" : "No department"}</option>` + (isAppr() || (isLenient() && !me.deptOnly) ? list : list.filter(d => d === t.dept || (me.departments || []).includes(d))).map(d => `<option ${d===t.dept?"selected":""}>${esc(d)}</option>`).join("") + (mayDepts(u) ? `<option value="__new__">＋ Add a department…</option>` : "");
   }
   // A saved task in a week that has started keeps its definition; the unit can ask to change it.
   const savedTask = (u, t) => !!((state.base[u] && state.base[u].tasks) || []).some(x => x.id === t.id);
@@ -1925,7 +1925,7 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
   // A submission belongs to the departments it was sent for. A department head or employee sees only their own
   // departments' submissions; a chief or the planning head sees one pill per group of departments.
   const subDeptList = r => String((r && r.dept) || "").split(",").map(x => x.trim()).filter(Boolean);
-  const mySubDepts = () => me && ["manager", "staff"].includes(me.role) ? (me.departments || []) : [];
+  const mySubDepts = () => me && (me.deptOnly || ["manager", "staff"].includes(me.role)) ? (me.departments || []) : [];
   const subAll = (u, kind, key) => state.requests.filter(r => r.unit === u && (r.patch || []).some(o => o.op === "submit" && o.kind === kind && o.key === key));
   const subNewest = (a, b) => (a.createdAt || "") < (b.createdAt || "") ? 1 : -1;
   const subOf = (u, kind, key, depts = mySubDepts()) => {
@@ -2623,7 +2623,7 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
     box.querySelector("#vaGo").onclick = () => {
       const role = box.querySelector("#vaRole").value, unit = role === "executive" ? "" : box.querySelector("#vaUnit").value, d = box.querySelector("#vaDept").value;
       if (["manager", "staff"].includes(role) && !d) { toast("This unit has no departments yet. Pick another unit, or add departments first."); return; }
-      try { sessionStorage.setItem(VIEWAS_KEY, JSON.stringify({ role, unit, departments: d ? [d] : [] })); } catch (e) { toast("Could not start View as in this browser."); return; }
+      try { sessionStorage.setItem(VIEWAS_KEY, JSON.stringify({ role, unit, departments: d ? [d] : [], deptOnly: deptOnlyFor(role, (unitOf(unit) || {}).type, d ? [d] : []) })); } catch (e) { toast("Could not start View as in this browser."); return; }
       location.reload();
     };
   }
@@ -2696,7 +2696,7 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
   const kindExtra = () => { if (isAll()) return undefined; const k = pf().kind; return k === "fin" ? { category: "Revenue" } : k === "mkt" ? { category: "Marketing" } : undefined; };
   function makeTask(u, extra){
     const d = planFor(u);
-    const nt = { id: uid(), title:"", outcome:"", dept: (me && ["manager","staff"].includes(me.role) && (me.departments||[]).length === 1) ? me.departments[0] : "", owner:"", due:"", priority:"Medium", status:"Not started", pct:0, notes:"", kind:"Task", depUnit:"", dep:"", ev:[], ...(extra || {}) };
+    const nt = { id: uid(), title:"", outcome:"", dept: (me && (me.deptOnly || ["manager","staff"].includes(me.role)) && (me.departments||[]).length === 1) ? me.departments[0] : "", owner:"", due:"", priority:"Medium", status:"Not started", pct:0, notes:"", kind:"Task", depUnit:"", dep:"", ev:[], ...(extra || {}) };
     d.tasks.push(nt); state.dirty = true; state.dirtyUnits.add(u);
     api.allocRefs(auth(), u, 1).then(r => { if (!r.error && !nt.ref) { nt.ref = `${r.prefix}-${String(r.start).padStart(4, "0")}`; render(); } }).catch(() => {});
     return nt;
@@ -4046,7 +4046,7 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
     profile = { ...profile, roleRaw: profile.roleRaw || profile.role, role: baseRole(profile.role) };   // chief / GM / director / LEA act as leader, division head as employee
     realMe = profile;
     try { viewAs = JSON.parse(sessionStorage.getItem(VIEWAS_KEY) || "null"); } catch (e) { viewAs = null; }
-    if (viewAs && canViewAs(profile)) { profile = { ...profile, role: viewAs.role, unit: viewAs.unit || "", departments: viewAs.departments || [] }; showViewAsBar(); }
+    if (viewAs && canViewAs(profile)) { profile = { ...profile, role: viewAs.role, unit: viewAs.unit || "", departments: viewAs.departments || [], deptOnly: !!viewAs.deptOnly }; showViewAsBar(); }
     else if (viewAs) { viewAs = null; try { sessionStorage.removeItem(VIEWAS_KEY); } catch (e) {} }
     me = profile; myId = profile.name; api.setProfile && api.setProfile(profile);
     api.onSignedOut(() => location.reload());

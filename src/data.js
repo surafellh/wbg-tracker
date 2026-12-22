@@ -7,7 +7,7 @@ import { SEED_UNITS, SEED_PLANS, SEED_ACTIVITY } from "./seedData.js";
 import { SEED_SUPPORT } from "./seedSupport.js";
 import { addisWeekStart, addisLockWeek, addisToday } from "./rules.js";
 import { DEFAULT_TYPES } from "./cashcalc.js";
-import { baseRole, isAdmin, activityAll, matrixOn, cap, fullRead, unitRead, unitMember, unitLead, canUndo, canFeedback, canEditDepartments, visiblePlan, mergeSave, mergeScope, deptOk, canDecide, routeStage } from "./access.js";
+import { baseRole, isAdmin, activityAll, matrixOn, cap, fullRead, unitRead, unitMember, unitLead, canUndo, canFeedback, canEditDepartments, visiblePlan, deptOnlyFor, outsideOwnDept, mergeSave, mergeScope, deptOk, canDecide, routeStage } from "./access.js";
 
 const URL_ = import.meta.env.VITE_SUPABASE_URL;
 export const IS_TEST_ENV = !URL_ || String(URL_).includes("pnipdrnpksaglmesifje");   // the test Supabase project (or no database at all)
@@ -110,6 +110,8 @@ function scopeRows(a, c, items) {
   if (c === "units") return items;
   const U = (u) => unitRead(a, u);
   if (c === "plans") return items.filter((p) => U(p.unit) || (a.role === "staff" && a.unit === p.unit)).map((p) => visiblePlan(a, p));
+  // a request that concerns only other departments is hidden too
+  if (c === "requests" && a.deptOnly) return items.filter((x) => U(x.unit) && (x.by === a.name || !x.dept || String(x.dept).split(",").some((d) => !outsideOwnDept(a, x.unit, d.trim()))));
   if (c === "activity") return items.filter((x) => x.action === "user" ? a.role === "super_admin" : activityAll(a) || (!!x.unit && x.unit === a.unit && (matrixOn(a) ? cap(a, "read_activity", x.unit) : ["leader", "planning", "manager"].includes(a.role))));
   // feedback and corrective actions: a chief / GM reads only their own unit's (plans stay readable by every chief)
   const own = (u) => ["super_admin", "executive"].includes(a.role) || (["leader", "planning", "manager"].includes(a.role) && a.unit === u);
@@ -124,7 +126,7 @@ function scopeRows(a, c, items) {
   if (c === "projects") { const raw = a.rawRole || a.role; return items.filter((x) => ["super_admin", "executive"].includes(a.role) || raw === "lea" || (["leader", "planning", "manager"].includes(a.role) && a.unit === "pmo") || (["leader", "planning"].includes(a.role) && (a.unit === x.unit || (x.involved || []).includes(a.unit))) || (a.role === "manager" && x.unit === "niyat-consultancy" && a.unit === x.unit)); }
   if (c === "requests") return items.filter((x) => U(x.unit));
   if (c === "support") return items.filter((x) => U(x.function) || (!!x.requesterUnit && ["leader", "planning", "manager", "staff"].includes(a.role) && a.unit === x.requesterUnit));
-  if (c === "history") return items.filter((x) => U(x.tbl === "plans" ? x.old.unit_id : x.rowId));
+  if (c === "history") return items.filter((x) => !(a.deptOnly && x.tbl === "plans" && x.old.unit_id === a.unit) && U(x.tbl === "plans" ? x.old.unit_id : x.rowId));
   return items;
 }
 
@@ -136,7 +138,7 @@ function createSupabaseData() {
     const realRpc = sb.rpc.bind(sb);
     sb.rpc = (fn, args) => (viewingAs() && !READ_RPC.test(fn) ? Promise.resolve({ data: { error: "view_only" }, error: null }) : realRpc(fn, args));
   }
-  let roleNow = "", viewProfile = null;   // employees read plans through a function that hides other departments; viewProfile is the role Group Strategy is viewing as
+  let roleNow = "", deptOnlyNow = false, viewProfile = null;   // employees read plans through a function that hides other departments; viewProfile is the role Group Strategy is viewing as
   const live = new Map();
   const bump = (table) => (live.get(table) || new Set()).forEach((f) => f());
   const bumpAll = () => ["plans", "units", "activity", "change_requests", "row_history", "support_requests", "feedback", "corrective_actions", "feedback_replies", "messages", "projects", "cf_types", "cf_items", "cf_bank", "cf_log", "cf_week_lines", "cf_plan", "cf_settings"].forEach(bump);
@@ -166,7 +168,7 @@ function createSupabaseData() {
     if (!cfg) throw new Error(`Unknown collection: ${colName}`);
     const col = (f) => (f === "id" ? "id" : cfg.map[f] || f);
     const run = async () => {
-      if (colName === "plans" && roleNow === "staff") {
+      if (colName === "plans" && (roleNow === "staff" || deptOnlyNow)) {
         let from = null, to = null;
         for (const [f, op, v] of filters) if (f === "week") { if (op === "==") from = to = v; else if (op === ">=" || op === ">") from = v; else if (op === "<=" || op === "<") to = v; }
         const { data, error } = await sb.rpc("wbg_read_plans", { p_from: from, p_to: to });
@@ -204,7 +206,7 @@ function createSupabaseData() {
         const ch = sb.channel(`wbg-${cfg.table}-${Math.random().toString(36).slice(2)}`)
           .on("postgres_changes", { event: "*", schema: "public", table: cfg.table }, refetch)
           .subscribe();
-        const poll = colName === "plans" && roleNow === "staff" ? setInterval(refetch, 20000) : null;
+        const poll = colName === "plans" && (roleNow === "staff" || deptOnlyNow) ? setInterval(refetch, 20000) : null;
         return () => { stopped = true; clearTimeout(timer); if (poll) clearInterval(poll); live.get(cfg.table).delete(refetch); sb.removeChannel(ch); };
       },
     };
@@ -235,8 +237,8 @@ function createSupabaseData() {
     mode: "supabase",
     // ----- sign-in (Supabase Auth, one-time code sent to the email) -----
     async session() { const { data } = await sb.auth.getSession(); return data.session ? this.me() : null; },
-    async me() { const { data, error } = await sb.rpc("wbg_me"); if (error) fail(error); roleNow = (data && data.status === "active" && data.setupDone) ? data.role : ""; return data; },
-    setProfile(p) { roleNow = p && p.status === "active" && p.setupDone ? p.role : ""; viewProfile = p || null; },
+    async me() { const { data, error } = await sb.rpc("wbg_me"); if (error) fail(error); roleNow = (data && data.status === "active" && data.setupDone) ? data.role : ""; deptOnlyNow = !!roleNow && !!data.deptOnly; return data; },
+    setProfile(p) { roleNow = p && p.status === "active" && p.setupDone ? p.role : ""; deptOnlyNow = !!roleNow && !!p.deptOnly; viewProfile = p || null; },
     async checkEmail(email) { const { data, error } = await sb.rpc("wbg_check_email", { p_email: email }); if (error) return { allowed: false, error: error.message }; return data; },
     async sendCode(email) { const { error } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: true } }); return error ? { error: error.message, status: error.status } : { ok: true }; },
     async verifyCode(email, token) { const { error } = await sb.auth.verifyOtp({ email, token, type: "email" }); if (error) return { error: error.message }; return { profile: await this.me() }; },
@@ -452,8 +454,10 @@ function createLocalData() {
   const prof = () => people().find((x) => x.id === curId()) || null;
   // the caller as the database sees them
   const viewOver = (p) => { try { const v = JSON.parse(sessionStorage.getItem(VIEWAS_KEY) || "null"); return v && p.role === "super_admin" && p.email === "surafel.h@wagwagoelectric.com" ? v : null; } catch (e) { return null; } };
-  const A = () => { const p = prof(); if (!(p && p.status === "active" && p.setupDone)) return {}; const v = viewOver(p); return { id: p.id, name: p.name, role: baseRole(v ? v.role : p.role), rawRole: v ? v.role : p.role, title: p.title, unit: v ? v.unit || "" : p.unit, departments: v ? v.departments || [] : p.departments || [] }; };
-  const meOut = (p) => (p ? { status: p.status, setupDone: p.setupDone, invited: p.invited, id: p.id, email: p.email, name: p.name, role: p.role, title: p.title, unit: p.unit, departments: p.departments || [], phone: p.phone || "", jobTitle: p.jobTitle || "" } : null);
+  const unitType = (id) => (getStore("units").find((u) => u.id === id) || {}).type;
+  const deptOnlyOf = (x) => !!x && deptOnlyFor(x.role, unitType(x.unit), x.departments);
+  const A = () => { const p = prof(); if (!(p && p.status === "active" && p.setupDone)) return {}; const v = viewOver(p); return { deptOnly: deptOnlyOf(v || p), id: p.id, name: p.name, role: baseRole(v ? v.role : p.role), rawRole: v ? v.role : p.role, title: p.title, unit: v ? v.unit || "" : p.unit, departments: v ? v.departments || [] : p.departments || [] }; };
+  const meOut = (p) => (p ? { deptOnly: deptOnlyOf(p), status: p.status, setupDone: p.setupDone, invited: p.invited, id: p.id, email: p.email, name: p.name, role: p.role, title: p.title, unit: p.unit, departments: p.departments || [], phone: p.phone || "", jobTitle: p.jobTitle || "" } : null);
   // what each collection shows this person (same as the row level security policies)
   function readFilter(c, items) { return scopeRows(A(), c, items); }
 

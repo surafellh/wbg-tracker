@@ -53,9 +53,14 @@ export const unitMember = (p, unit) => matrixOn(p) ? cap(p, "member_unit", unit)
 export const unitLead = (p, unit) => matrixOn(p) ? cap(p, "lead_unit", unit) : !!p && ["leader", "planning", "manager"].includes(p.role) && p.unit === unit;
 export const canSave = (p, unit) => matrixOn(p) ? cap(p, "plan_save", unit) : !!p && !["executive", "staff"].includes(p.role) && (p.role === "super_admin" || p.unit === unit);
 export const canDiscuss = (p, unit) => matrixOn(p) ? cap(p, "discuss", unit) : !!p && !!p.role && (["super_admin", "executive", "leader"].includes(p.role) || p.unit === unit);
+// Department heads and directors of a business unit see and change only their own department(s) in their own unit.
+// The database decides this (wbg_dept_only); deptOnlyFor mirrors it for local test mode and "View as".
+export const deptOnlyFor = (rawRole, unitType, departments) => ["manager", "director"].includes(rawRole) && unitType === "Business unit" && (departments || []).length > 0;
+export const outsideOwnDept = (p, unit, dept) => !!p && !!p.deptOnly && p.unit === unit && !(p.departments || []).includes(dept || "");
+
 // Can this person change tasks of this department in this unit?
 export function deptOk(p, unit, dept) {
-  if (!p) return false;
+  if (!p || outsideOwnDept(p, unit, dept)) return false;
   if (matrixOn(p)) return cap(p, "edit_dept", unit, dept);
   if (p.role === "super_admin") return true;
   if (p.role === "leader" || p.role === "planning") return p.unit === unit;
@@ -87,7 +92,9 @@ export const roleText = (p) => (!p ? "" : p.role === "executive" ? (p.title || "
 
 // The plan as this person is allowed to see it (employees see only their own department).
 export function visiblePlan(p, plan) {
-  if (!plan || !p || p.role !== "staff") return plan;
+  if (!plan || !p) return plan;
+  if (p.deptOnly && plan.unit === p.unit) return { ...plan, tasks: (plan.tasks || []).filter((t) => !outsideOwnDept(p, plan.unit, t.dept)) };   // unit notes (wins, blockers, asks) stay
+  if (p.role !== "staff") return plan;
   return { ...plan, tasks: (plan.tasks || []).filter((t) => (p.departments || []).includes(t.dept || "")), wins: "", blockers: "", asks: "" };
 }
 
@@ -116,6 +123,11 @@ export function mergeSave(p, unit, old, plan, ctx) {
     }
     for (const n of newT) if (!oldT.some((o) => o.id === n.id)) { if (!deptOk(p, unit, n.dept || "")) return { error: "not_allowed_dept" }; tasks.push(n); }
     if (!unitText && old) { wins = old.wins || ""; blockers = old.blockers || ""; asks = old.asks || ""; }
+  } else if (p.deptOnly && p.unit === unit) {
+    // a director saves without the fixed-field rules, but only inside their own department(s): everything else stays as it was
+    const kept = oldT.filter((t) => outsideOwnDept(p, unit, t.dept)), ids = new Set(kept.map((t) => t.id)), mine = newT.filter((t) => !ids.has(t.id));
+    if (mine.some((t) => outsideOwnDept(p, unit, t.dept))) return { error: "not_allowed_dept" };
+    tasks = [...kept, ...mine];
   }
   if (!anyDate) {
     const bad = tasks.some((n) => { const o = oldT.find((x) => x.id === n.id); const c = n.completedAt || ""; return c && c !== today && c !== ((o && o.completedAt) || ""); });
