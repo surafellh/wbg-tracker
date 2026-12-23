@@ -144,7 +144,8 @@ export function readBalances(grid, toIso) {
       if (!Number.isFinite(a)) { if (String(v ?? "").trim() || g(r, "desc")) bad.push(`row ${j + 1} (${party}) has no amount`); continue; }
       if (a <= 0.005) continue;   // nothing left: the line counts as removed
       const t = parseInt(g(r, "tier"), 10), p = g(r, "pri");
-      rows.push({ party, description: g(r, "desc"), ref: g(r, "ref"), typeCode: g(r, "cat"), amount: r2(a), expected: col.due >= 0 ? toIso(r[col.due]) : "", priority: t === 1 || (!t && /high|urgent|mandatory/i.test(p)) ? "High" : t === 3 || /low/i.test(p) ? "Low" : "Normal", line: j + 1 });
+      rows.push({ party, description: g(r, "desc"), ref: g(r, "ref"), typeCode: /^\d{4}-\d{2}-\d{2}|^\d+(\.\d+)?$/.test(g(r, "cat")) ? "" : g(r, "cat"),   // a date or number typed by mistake is not a category
+         amount: r2(a), expected: col.due >= 0 ? toIso(r[col.due]) : "", priority: t === 1 || (!t && /high|urgent|mandatory/i.test(p)) ? "High" : t === 3 || /low/i.test(p) ? "Low" : "Normal", line: j + 1 });
     }
     return { rows, bad };
   }
