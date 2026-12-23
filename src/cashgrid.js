@@ -1,191 +1,310 @@
-// Cash flow, "Enter data": a spreadsheet to type into, like Excel.
-// Three sheets (tabs at the bottom): Plan, Daily cash, Bank balances. Type in a cell, Tab or Enter to move on,
-// paste rows straight from Excel, add rows when needed, then press Save. Nothing is saved until then.
-import { num, sum, addDays, MONTHS } from "./cashcalc.js";
+// Cash flow, "Enter data": the units' own sheet, in the app. Six tabs, like the Excel they send:
+//   Weekly plan · Daily collection · Daily payment · Bank balance · Account receivable · Account payable
+// Type in the cells, paste rows from Excel, add rows, Save. Receivables and payables work as they do in Excel: type what remains, or remove the line
+// when it is fully paid. A daily row that names a line takes the amount off it. Every change is kept (cf_history) and can be traced from the row.
+import { num, sum, addDays, weekStart, MONTHS } from "./cashcalc.js";
+import { weekPlan, remainingOf, originalOf, loggedOf, amountFor, r2, trace, norm } from "./cashlines.js";
+import * as XL from "./cashxl.js";
 
-const isoOk = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s + "T00:00:00Z"));
-const MON = Object.fromEntries(MONTHS.map((m, i) => [m.toLowerCase().slice(0, 3), i + 1]));
+const isoOk = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s + "T00:00:00Z")) && new Date(s + "T00:00:00Z").toISOString().slice(0, 10) === s;
+const MON = Object.fromEntries(MONTHS.map((m, i) => [m.toLowerCase(), i + 1]));
 // 2026-12-21, 21/12/2026, 21-12-26, 21 Dec 2026, or an Excel serial number
-function toIso(t) {
+export function toIso(t) {
+  if (t instanceof Date) return t.toISOString().slice(0, 10);
   const s = String(t ?? "").trim(); if (!s) return "";
-  if (isoOk(s.slice(0, 10)) && /^\d{4}-/.test(s)) return s.slice(0, 10);
-  let m = s.match(/^(\d{1,2})[\/.\-\s]+(\d{1,2}|[A-Za-z]{3,})[\/.\-\s]+(\d{2,4})$/);
-  if (m) { const d = +m[1], mo = /^\d+$/.test(m[2]) ? +m[2] : MON[m[2].toLowerCase().slice(0, 3)], y = m[3].length === 2 ? 2000 + +m[3] : +m[3]; if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) { const o = `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`; if (isoOk(o)) return o; } }
-  if (/^\d{5}(\.\d+)?$/.test(s)) { const o = new Date(Date.UTC(1899, 11, 30) + Math.floor(+s) * 864e5).toISOString().slice(0, 10); if (isoOk(o)) return o; }
+  if (/^\d{4}-/.test(s) && isoOk(s.slice(0, 10))) return s.slice(0, 10);
+  const m = s.match(/^(\d{1,2})[\/.\-\s]+(\d{1,2}|[A-Za-z]{3,})[\/.\-\s]+(\d{2}|\d{4})$/);
+  if (m) { const mo = /^\d+$/.test(m[2]) ? +m[2] : MON[m[2].toLowerCase().slice(0, 3)], y = m[3].length === 2 ? 2000 + +m[3] : +m[3], o = `${y}-${String(mo).padStart(2, "0")}-${m[1].padStart(2, "0")}`; if (isoOk(o)) return o; }
+  if (/^\d{5}(\.\d+)?$/.test(s)) return new Date(Date.UTC(1899, 11, 30) + Math.floor(+s) * 864e5).toISOString().slice(0, 10);
   return s;
 }
 const toNum = (t) => { const s = String(t ?? "").replace(/[\s,]/g, ""); if (s === "") return null; const n = Number(s); return Number.isFinite(n) ? n : NaN; };
 const show = (n) => (n === "" || n == null || Number.isNaN(Number(n)) ? "" : Number(n).toLocaleString("en-US", { maximumFractionDigits: 2 }));
+const dFull = (iso) => { const [y, m, d] = String(iso).slice(0, 10).split("-").map(Number); return `${d} ${MONTHS[m - 1]} ${y}`; };
+const isXfer = (t) => /^transfer/i.test(t || "");
+const TABS = ["plan", "col", "pay", "bank", "ar", "ap"], KIND = { col: "in", pay: "out", ar: "in", ap: "out" };
+const blank = () => Object.fromEntries(TABS.map((t) => [t, {}])), none = () => Object.fromEntries(TABS.map((t) => [t, []]));
 
 export function createGrid(h) {
-  const { S, c, esc } = h, A = h.A;
-  const today = () => c.todayIso;
-  const G = (S.grid = { tab: "plan", from: "", edits: { plan: {}, daily: {}, bank: {} }, news: { plan: [], daily: [], bank: [] }, seq: 0, err: {}, confirm: "", focus: null, keys: { plan: [], daily: [], bank: [] } });
-  const from = () => G.from || today().slice(0, 8) + "01";
-  const multi = () => h.writableUnits().length > 1;
-  const unitOpts = () => h.writableUnits().map((u) => [u, h.uname(u)]);
+  const { S, c, esc } = h, A = h.A, today = () => c.todayIso;
+  const G = (S.grid = { tab: "plan", ws: "", day: "", back: false, closed: false, who: false, edits: blank(), news: none(), seq: 0, err: {}, confirm: "", focus: null, keys: none(), max: 300 });
+  const ws = () => G.ws || weekStart(today()), day = () => G.day || today();
+  const units = () => { const w = h.writableUnits(); return S.scope !== "all" && w.includes(S.scope) ? [S.scope] : w; };
+  const multi = () => units().length > 1;
+  const isLine = (t) => t === "ar" || t === "ap", isDay = (t) => t === "col" || t === "pay";
+  const rem = (it) => remainingOf(it, S.log);
 
-  // ---------- the sheets ----------
+  // ---------- columns ----------
+  const unitCol = (fixed) => (multi() ? [{ k: "unit", t: "sel", label: "Unit", w: 150, fixed, opts: h.writableUnits().map((u) => [u, h.ushort(u)]) }] : []);
+  const PRI = [["High", "High"], ["Normal", "Normal"], ["Low", "Low"]];
+  const lineCols = (who, due, done) => [...unitCol(true), { k: "party", t: "text", label: who, w: 185 }, { k: "typeCode", t: "text", label: "Category", w: 120, list: "gr-types" }, { k: "ref", t: "text", label: "Invoice / LC ref", w: 115 }, { k: "description", t: "text", label: "Description", w: 180 },
+    { k: "expected", t: "date", label: due, w: 110 }, { k: "priority", t: "sel", label: "Priority", w: 84, opts: PRI }, { k: "_orig", t: "ro", label: "Original", w: 120 }, { k: "_done", t: "ro", label: done, w: 120 }, { k: "left", t: "num", label: "Remaining (ETB)", w: 130 }];
+  const dayCols = (who, bank) => [{ k: "day", t: "date", label: "Date", w: 110 }, ...unitCol(), { k: "party", t: "text", label: who, w: 170 }, { k: "description", t: "text", label: "Description", w: 185 }, { k: "typeCode", t: "text", label: "Type", w: 95, list: "gr-types" },
+    { k: "amount", t: "num", label: "Amount (ETB)", w: 130 }, { k: "bank", t: "text", label: bank, w: 135, list: "gr-banks" }, { k: "note", t: "text", label: "Check no. / ref", w: 115 }, { k: "itemCode", t: "text", label: "Take off line", w: 115, list: "gr-codes" }, { k: "_left", t: "ro", label: "Line remaining", w: 120 }];
   const SHEETS = {
-    plan: { label: "Plan", hint: "What is still to be collected and paid. Every line needs a due date.", cols: () => [
-      ...(multi() ? [{ k: "unit", t: "sel", label: "Unit", w: 150, opts: unitOpts() }] : []),
-      { k: "kind", t: "sel", label: "Collect / Pay", w: 110, opts: [["out", "Pay"], ["in", "Collect"]] },
-      { k: "party", t: "text", label: "Who", w: 190 }, { k: "description", t: "text", label: "Description", w: 230 },
-      { k: "amount", t: "num", label: "Amount (ETB)", w: 120 }, { k: "expected", t: "date", label: "Due date", w: 130 },
-      { k: "priority", t: "sel", label: "Priority", w: 90, opts: [["Normal", "Normal"], ["High", "High"], ["Low", "Low"]] },
-      { k: "_done", t: "ro", label: "Done so far", w: 110 }, { k: "_left", t: "ro", label: "Left", w: 110 }] },
-    daily: { label: "Daily cash", hint: "Money that really came in and went out, one row each. Money moved between our own banks: type Transfer.", cols: () => [
-      { k: "day", t: "date", label: "Date", w: 130 }, ...(multi() ? [{ k: "unit", t: "sel", label: "Unit", w: 150, opts: unitOpts() }] : []),
-      { k: "kind", t: "sel", label: "In / Out", w: 80, opts: [["in", "In"], ["out", "Out"]] }, { k: "bank", t: "text", label: "Bank", w: 150, list: "gr-banks" },
-      { k: "party", t: "text", label: "Who", w: 190 }, { k: "description", t: "text", label: "Description", w: 210 },
-      { k: "amount", t: "num", label: "Amount (ETB)", w: 120 },
-      { k: "typeCode", t: "sel", label: "Type", w: 150, opts: [["", ""], ...S.types.filter((t) => t.active).map((t) => [t.code, t.code])] },
-      { k: "itemCode", t: "text", label: "Plan line code", w: 110, list: "gr-codes" }] },
-    bank: { label: "Bank balances", hint: "What each bank account held at the end of the day. Closing = opening + in − out, unless you type it.", cols: () => [
-      { k: "day", t: "date", label: "Date", w: 130 }, ...(multi() ? [{ k: "unit", t: "sel", label: "Unit", w: 150, opts: unitOpts() }] : []),
-      { k: "bank", t: "text", label: "Bank account", w: 190, list: "gr-banks" },
-      { k: "opening", t: "num", label: "Opening", w: 130 }, { k: "inflow", t: "num", label: "In", w: 130 }, { k: "outflow", t: "num", label: "Out", w: 130 }, { k: "closing", t: "num", label: "Closing", w: 140 }] },
+    plan: { label: "Weekly plan", hint: "What you will collect and pay this week. Receivables and payables due this week are here already. Change “Planned this week” if only part of it is planned. A new row is also added to Account receivable or payable.", cols: () => [{ k: "itemCode", t: "text", label: "Line", w: 100, list: "gr-codes", fixed: true }, ...unitCol(true), { k: "kind", t: "sel", label: "Collect / Pay", w: 96, opts: [["out", "Pay"], ["in", "Collect"]], fixed: true },
+      { k: "party", t: "text", label: "Who", w: 210 }, { k: "description", t: "text", label: "Description", w: 210 }, { k: "expected", t: "date", label: "Due date", w: 110 }, { k: "_left", t: "ro", label: "Remaining", w: 120 }, { k: "planned", t: "num", label: "Planned this week", w: 135 }, { k: "_wk", t: "ro", label: "Done this week", w: 120 }] },
+    col: { label: "Daily collection", hint: "Money received, one row each. Put the line's code in “Take off line” and the amount comes off the receivable by itself. For money moved between our own banks write Transfer as the type.", cols: () => dayCols("Received from", "Credited to bank") },
+    pay: { label: "Daily payment", hint: "Money paid, one row each. Put the line's code in “Take off line” and the amount comes off the payable by itself. For money moved between our own banks write Transfer as the type.", cols: () => dayCols("Paid to", "Paid from bank") },
+    bank: { label: "Bank balance", hint: "Each bank account at the end of the day. Closing = opening + in − out, unless you type it.", cols: () => [{ k: "day", t: "date", label: "Date", w: 110 }, ...unitCol(), { k: "bank", t: "text", label: "Bank account", w: 200, list: "gr-banks" }, { k: "opening", t: "num", label: "Opening", w: 135 }, { k: "inflow", t: "num", label: "In", w: 135 }, { k: "outflow", t: "num", label: "Out", w: 135 }, { k: "closing", t: "num", label: "Closing", w: 140 }] },
+    ar: { label: "Account receivable", hint: "Who owes us. Type what still remains, or press × when it is fully collected. What was taken off is worked out and kept in the history.", cols: () => lineCols("Customer", "Expected date", "Collected so far") },
+    ap: { label: "Account payable", hint: "Whom we owe. Type what still remains, or press × when it is fully paid. What was taken off is worked out and kept in the history.", cols: () => lineCols("Vendor / payee", "Due date", "Paid so far") },
   };
 
-  // saved rows in sheet order (oldest first, like a ledger)
+  // ---------- rows ----------
+  const inDay = (d) => (G.back ? d <= day() : d === day());
+  const byDue = (a, b) => String(a.expected || "9999").localeCompare(String(b.expected || "9999")) || String(a.code || "").localeCompare(String(b.code || ""));
+  const planRows = () => weekPlan({ items: S.items.filter((i) => units().includes(i.unit)), log: S.log, week: S.week }, ws(), today());
   function source(tab) {
-    const us = h.writableUnits(), f = from();
-    if (tab === "plan") return S.items.filter((i) => i.status === "open" && us.includes(i.unit)).sort((a, b) => String(a.expected || "9999").localeCompare(String(b.expected || "9999")) || a.kind.localeCompare(b.kind) * -1 || String(a.code).localeCompare(String(b.code)));
-    if (tab === "daily") return S.log.filter((l) => us.includes(l.unit) && l.day >= f).sort((a, b) => a.day.localeCompare(b.day) || String(a.bank).localeCompare(String(b.bank)) || (a.kind === "in" ? -1 : 1));
-    return S.bank.filter((b) => us.includes(b.unit) && b.day >= f).sort((a, b) => a.day.localeCompare(b.day) || String(a.bank).localeCompare(String(b.bank)));
+    const us = units();
+    if (tab === "plan") return planRows().sort((a, b) => (a.it.kind === "out" ? 0 : 1) - (b.it.kind === "out" ? 0 : 1) || a.date.localeCompare(b.date)).map((p) => ({ id: p.it.id, ...p.it, src: p }));
+    if (isLine(tab)) return S.items.filter((i) => i.kind === KIND[tab] && us.includes(i.unit) && (i.status === "open" ? !G.closed : G.closed)).sort(byDue);
+    const cmp = (a, b) => b.day.localeCompare(a.day) || h.ushort(a.unit).localeCompare(h.ushort(b.unit)) || String(a.bank).localeCompare(String(b.bank));
+    if (tab === "bank") return S.bank.filter((b) => us.includes(b.unit) && inDay(b.day)).sort(cmp);
+    return S.log.filter((l) => l.kind === KIND[tab] && us.includes(l.unit) && inDay(l.day)).sort(cmp);
   }
-  const srcVal = (tab, r, k) => {
+  const allOf = (tab) => (tab === "plan" ? source("plan") : isLine(tab) ? S.items.filter((i) => i.kind === KIND[tab]) : tab === "bank" ? S.bank : S.log.filter((l) => l.kind === KIND[tab]));
+  const lineByCode = (code) => { const x = String(code || "").trim().toUpperCase(); return x ? S.items.find((i) => String(i.code || "").toUpperCase() === x) || null : null; };
+  function srcVal(tab, r, k) {
     if (k === "expected") return String(r.expected || "").slice(0, 10);
-    if (k === "_done") return r.id ? show(h.viewOf(r, "9999-12-31").to) : "";
-    if (k === "_left") return r.id ? show(h.viewOf(r, "9999-12-31").left) : "";
-    if (k === "amount" || ["opening", "inflow", "outflow", "closing"].includes(k)) return r[k] === "" || r[k] == null ? "" : String(r[k]);
+    if (k === "left") return String(rem(r)); if (k === "_orig") return show(originalOf(r)); if (k === "_done") return show(r2(originalOf(r) - rem(r)));
+    if (k === "_wk") return show(r.src.done); if (k === "planned") return String(r.src.planned); if (tab === "plan" && k === "itemCode") return r.code || "";
+    if (tab === "plan" && k === "_left") return show(rem(r));
     return r[k] == null ? "" : String(r[k]);
-  };
-  const rowsOf = (tab) => {
-    const own = source(tab).map((r) => ({ key: r.id, src: r })), mine = G.news[tab].map((key) => ({ key, src: null }));
-    return [...own, ...mine];
-  };
-  const val = (tab, vr, k) => { const e = G.edits[tab][vr.key]; if (e && k in e) return e[k]; if (vr.src) return srcVal(tab, vr.src, k); return k === "unit" ? h.writableUnits()[0] || "" : k === "kind" ? (tab === "plan" ? "out" : "in") : k === "priority" ? "Normal" : ""; };
-  const touched = (tab, key) => G.edits[tab][key] && Object.keys(G.edits[tab][key]).length > 0;
-  const changed = () => ["plan", "daily", "bank"].reduce((n, t) => n + Object.keys(G.edits[t]).filter((k) => touched(t, k) && (G.news[t].includes(k) ? hasContent(t, k) : true)).length, 0);
-  const hasContent = (tab, key) => Object.entries(G.edits[tab][key] || {}).some(([k, v]) => String(v).trim() !== "" && !(k === "kind" || k === "unit" || k === "priority"));
+  }
+  const rowsOf = (tab) => [...G.news[tab].map((n) => ({ key: n.key, src: null, init: n })), ...source(tab).map((r) => ({ key: r.id, src: r }))];
+  function val(tab, vr, k) {
+    const e = G.edits[tab][vr.key]; if (e && k in e) return e[k];
+    if (k === "_left" && (isDay(tab) || !vr.src)) { const it = lineByCode(val(tab, vr, "itemCode")); return it ? show(rem(it)) : ""; }
+    if (vr.src) return srcVal(tab, vr.src, k);
+    return (vr.init && vr.init[k]) ?? (k === "priority" ? "Normal" : "");
+  }
+  const DEFAULTS = ["kind", "unit", "priority", "day"];
+  const newRow = (tab, init) => { const key = "n" + ++G.seq, us = units(); G.news[tab].push({ key, unit: us.length === 1 ? us[0] : "", day: day(), kind: "out", ...(init || {}) }); return key; };
+  const touched = (tab, key) => Object.keys(G.edits[tab][key] || {}).length > 0;
+  const filled = (tab, key) => Object.entries(G.edits[tab][key] || {}).some(([k, v]) => String(v).trim() !== "" && !DEFAULTS.includes(k));
+  const isNew = (tab, key) => G.news[tab].some((n) => n.key === key);
+  const pending = (tab) => Object.keys(G.edits[tab]).filter((k) => (isNew(tab, k) ? filled(tab, k) : touched(tab, k)));
+  const changed = () => sum(TABS, (t) => pending(t).length);
 
   // ---------- drawing ----------
   function cell(tab, vr, col, ri) {
-    const v = val(tab, vr, col.k), bad = G.err[vr.key] && G.err[vr.key].k === col.k ? " bad" : "", a = `data-g="${tab}" data-key="${esc(vr.key)}" data-k="${col.k}" data-r="${ri}"`;
-    if (col.t === "ro") return `<td class="num ro">${esc(v)}</td>`;
-    if (col.t === "sel") { const opts = col.opts.some((o) => o[0] === v) ? col.opts : [[v, v], ...col.opts]; return `<td><select ${a} class="xc${bad}">${opts.map(([x, l]) => `<option value="${esc(x)}" ${x === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></td>`; }
-    if (col.t === "date") return `<td><input type="text" ${a} class="xc${bad}" value="${esc(v)}" placeholder="yyyy-mm-dd" inputmode="numeric"></td>`;
-    if (col.t === "num") return `<td><input type="text" ${a} class="xc num${bad}" value="${esc(vr.src && !(G.edits[tab][vr.key] && col.k in G.edits[tab][vr.key]) ? show(v) : v)}" inputmode="decimal"></td>`;
-    return `<td><input type="text" ${a} class="xc${bad}" value="${esc(v)}" ${col.list ? `list="${col.list}"` : ""} autocomplete="off"></td>`;
+    const v = val(tab, vr, col.k), e = G.edits[tab][vr.key], bad = G.err[vr.key] && G.err[vr.key].k === col.k ? " bad" : "", a = `data-g="${tab}" data-key="${esc(vr.key)}" data-k="${col.k}" data-grow="${ri}" aria-label="${esc(col.label)}, row ${ri + 1}"`;
+    if (col.t === "ro" || (col.fixed && vr.src)) return `<td class="ro${col.t === "ro" ? " num" : ""}">${esc(col.k === "kind" ? (v === "in" ? "Collect" : "Pay") : col.k === "unit" ? h.ushort(v) : v)}</td>`;
+    if (col.t === "sel") { const opts = col.opts.some((o) => o[0] === v) ? col.opts : [[v, v || "Choose"], ...col.opts]; return `<td><select ${a} class="xc${bad}">${opts.map(([x, l]) => `<option value="${esc(x)}" ${x === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></td>`; }
+    if (col.t === "date") return `<td><input type="text" size="1" ${a} class="xc${bad}" value="${esc(v)}" placeholder="yyyy-mm-dd"></td>`;
+    if (col.t === "num") return `<td><input type="text" size="1" ${a} class="xc num${bad}" value="${esc(e && col.k in e ? v : show(v))}" inputmode="decimal"></td>`;
+    const ph = col.k === "itemCode" && isDay(tab) && !v ? suggest(tab, vr) : "";
+    return `<td><input type="text" size="1" ${a} class="xc${bad}" value="${esc(v)}" ${col.list ? `list="${col.list}"` : ""} ${ph ? `placeholder="${esc(ph)}?" title="${esc(ph)} is open for the same name. Type it here to take this amount off that line."` : ""} autocomplete="off"></td>`;
+  }
+  // the one open line with the same name, offered as a hint only: the person decides
+  function suggest(tab, vr) { const p = norm(val(tab, vr, "party")), u = val(tab, vr, "unit"); if (!p || isXfer(val(tab, vr, "typeCode"))) return ""; const m = S.items.filter((i) => i.status === "open" && i.kind === KIND[tab] && i.unit === u && norm(i.party) === p); return m.length === 1 ? m[0].code : ""; }
+  const seg = (on, act, v, label) => `<button type="button" class="xl-seg${on ? " on" : ""}" data-cf="${act}" data-v="${v}" aria-pressed="${on}">${label}</button>`;
+  function dateBar(tab) {
+    if (tab === "plan") return `<span class="xl-date"><button class="btn small" data-cf="g-week" data-v="-1" aria-label="Previous week">‹</button><b>${esc(dFull(ws()))} – ${esc(dFull(addDays(ws(), 6)))}</b><button class="btn small" data-cf="g-week" data-v="1" aria-label="Next week">›</button>${ws() !== weekStart(today()) ? '<button class="btn small" data-cf="g-week" data-v="0">This week</button>' : ""}</span>`;
+    if (isLine(tab)) return `<span class="xl-date">${seg(!G.closed, "g-closed", "", "Open lines")}${seg(G.closed, "g-closed", "1", tab === "ar" ? "Collected in full" : "Paid in full")}</span>`;
+    return `<span class="xl-date"><button class="btn small" data-cf="g-day" data-v="-1" aria-label="Previous day">‹</button><input type="date" data-cfc="grdate" value="${esc(day())}" aria-label="Date"><button class="btn small" data-cf="g-day" data-v="1" aria-label="Next day">›</button>${day() !== today() ? '<button class="btn small" data-cf="g-day" data-v="0">Today</button>' : ""}${seg(!G.back, "g-back", "", "This day only")}${seg(G.back, "g-back", "1", "This day and earlier")}</span>`;
+  }
+  function emptyText(tab) {
+    if (tab === "plan") return "Nothing is due this week. Add a row, or give the receivables and payables a due date in this week.";
+    if (isLine(tab)) return G.closed ? "No closed lines yet." : "No open lines. Add rows, paste them from Excel, or upload the unit's Excel above.";
+    const us = units(), all = allOf(tab).filter((r) => us.includes(r.unit) && r.day < day()).map((r) => r.day).sort(), last = all[all.length - 1];
+    return `Nothing entered ${G.back ? "up to" : "for"} ${esc(dFull(day()))}.${last && !G.back ? ` The last day with entries is <button type="button" class="lnk" data-cf="g-goto" data-v="${esc(last)}">${esc(dFull(last))}</button>.` : ""}`;
+  }
+  function totals(tab, rows) {
+    const t = (k, f) => sum(rows.filter(f || (() => true)), (r) => { const x = toNum(val(tab, r, k)); return Number.isNaN(x) ? 0 : x || 0; }), b = (l, v) => `<span>${l} <b>${show(v) || 0}</b></span>`, mine = (kd) => (r) => val(tab, r, "kind") === kd;
+    if (tab === "plan") { const o = t("planned", mine("out")), i = t("planned", mine("in")); return b("To collect", i) + b("To pay", o) + b("Difference", r2(i - o)); }
+    if (isLine(tab)) return b(tab === "ar" ? "Receivable remaining" : "Payable remaining", t("left")) + `<span>${rows.length} line${rows.length === 1 ? "" : "s"}</span>`;
+    if (tab === "bank") return G.back ? `<span>${rows.length} bank rows</span>` : b("Opening", t("opening")) + b("In", t("inflow")) + b("Out", t("outflow")) + b("Closing", t("closing"));
+    const x = t("amount", (r) => isXfer(val(tab, r, "typeCode"))); return b(tab === "col" ? "Collected" : "Paid", r2(t("amount") - x)) + (x ? b("Transfers between our banks (not counted)", x) : "");
+  }
+  // Group Finance: who has filled in what
+  function whoTable() {
+    const last = (arr, u) => arr.filter((r) => r.unit === u).map((r) => r.day).sort().pop(), d = (x) => (x ? `<span class="${x < addDays(today(), -3) ? "neg" : ""}">${esc(dFull(x))}</span>` : '<span class="muted">nothing yet</span>');
+    return `<div class="scroll" style="margin-bottom:10px"><table class="cf-table"><thead><tr><th>Unit</th><th>Last collection</th><th>Last payment</th><th>Last bank balance</th><th class="num">Receivable remaining</th><th class="num">Payable remaining</th></tr></thead><tbody>${h.writableUnits().map((u) => { const its = S.items.filter((i) => i.unit === u && i.status === "open"), s = (k) => show(sum(its.filter((i) => i.kind === k), rem)) || 0; return `<tr><td><button type="button" class="lnk" data-cf="g-unit" data-v="${esc(u)}">${esc(h.uname(u))}</button></td><td>${d(last(S.log.filter((l) => l.kind === "in"), u))}</td><td>${d(last(S.log.filter((l) => l.kind === "out"), u))}</td><td>${d(last(S.bank, u))}</td><td class="num">${s("in")}</td><td class="num">${s("out")}</td></tr>`; }).join("")}</tbody></table></div>`;
   }
   function render() {
-    const tab = G.tab, sh = SHEETS[tab], cols = sh.cols(), rows = rowsOf(tab); G.keys[tab] = rows.map((r) => r.key);
-    const n = changed(), banks = [...new Set([...S.bank.map((b) => b.bank), ...S.log.map((l) => l.bank)].filter(Boolean))].sort(), codes = S.items.filter((i) => i.status === "open").map((i) => i.code).filter(Boolean);
+    const tab = G.tab, sh = SHEETS[tab], cols = sh.cols(), all = rowsOf(tab), rows = all.slice(0, G.max); G.keys[tab] = rows.map((r) => r.key);
+    const n = changed(), us = units(), W = h.writableUnits(), banks = [...new Set([...S.bank, ...S.log].filter((b) => us.includes(b.unit)).map((b) => b.bank).filter(Boolean))].sort(), want = KIND[tab];
+    const codes = S.items.filter((i) => i.status === "open" && us.includes(i.unit) && (!want || i.kind === want)).map((i) => `<option value="${esc(i.code)}">${esc(`${i.party || i.description} · ${show(rem(i))} left`)}</option>`).join("");
+    const types = [...new Set(["Transfer", ...S.types.filter((t) => t.active && (!want || t.kind === "both" || t.kind === want)).map((t) => t.code), ...S.items.filter((i) => !want || i.kind === want).map((i) => i.typeCode)].filter(Boolean))];
     const body = rows.map((vr, ri) => {
-      const dirty = touched(tab, vr.key), isNew = !vr.src, conf = G.confirm === tab + "|" + vr.key;
-      return `<tr class="${dirty || (isNew && hasContent(tab, vr.key)) ? "dirty" : ""}"><th class="rn">${ri + 1}</th>${cols.map((col) => cell(tab, vr, col, ri)).join("")}<td class="xd"><button type="button" class="btn small ghost" data-cf="g-del" data-key="${esc(vr.key)}" title="${isNew ? "Remove this row" : "Delete this row"}">${conf ? "Sure?" : "×"}</button></td></tr>`;
+      const id = tab + "|" + vr.key, conf = G.confirm === id, closedRow = isLine(tab) && vr.src && vr.src.status !== "open";
+      const del = `${vr.src ? `<button type="button" class="btn small ghost" data-cf="trace" data-id="${esc(vr.src.id)}" data-t="${isLine(tab) || tab === "plan" ? "item" : "row"}" title="Show every change to this row">History</button>` : ""}${closedRow ? "" : `<button type="button" class="btn small ghost" data-cf="g-del" data-key="${esc(vr.key)}" title="Remove" aria-label="Remove row ${ri + 1}">×</button>`}`;
+      const tag = isLine(tab) && vr.src ? esc(vr.src.code || "") : ri + 1;
+      return `<tr class="${conf ? "asked " : ""}${(vr.src ? touched(tab, vr.key) : filled(tab, vr.key)) ? "dirty" : ""}"><th class="rn${isLine(tab) ? " code" : ""}">${tag}</th>${cols.map((col) => cell(tab, vr, col, ri)).join("")}<td class="xd">${del}</td></tr>`;
     }).join("");
-    const totals = (() => {
-      if (tab === "plan") { const o = rows.filter((r) => val(tab, r, "kind") === "out"), i = rows.filter((r) => val(tab, r, "kind") === "in"); return `<span>To pay <b>${show(sum(o, (r) => num(toNum(val(tab, r, "amount")) || 0)))}</b></span><span>To collect <b>${show(sum(i, (r) => num(toNum(val(tab, r, "amount")) || 0)))}</b></span>`; }
-      if (tab === "daily") { const o = rows.filter((r) => val(tab, r, "kind") === "out" && !/^transfer/i.test(val(tab, r, "typeCode"))), i = rows.filter((r) => val(tab, r, "kind") === "in" && !/^transfer/i.test(val(tab, r, "typeCode"))); return `<span>Cash in <b>${show(sum(i, (r) => num(toNum(val(tab, r, "amount")) || 0)))}</b></span><span>Cash out <b>${show(sum(o, (r) => num(toNum(val(tab, r, "amount")) || 0)))}</b></span><span class="muted">(Transfers between our own banks left out)</span>`; }
-      return `<span>${rows.length} bank day${rows.length === 1 ? "" : "s"}</span>`;
-    })();
-    const tabs = Object.entries(SHEETS).map(([k, s]) => `<button type="button" class="xl-tab${k === tab ? " on" : ""}" data-cf="g-tab" data-v="${k}">${s.label}</button>`).join("");
-    const err = Object.values(G.err)[0];
+    const ask = rows.find((r) => r.src && G.confirm === tab + "|" + r.key), askBar = ask ? `<div class="cf-note xl-ask" role="alertdialog"><b>${esc([isLine(tab) || tab === "plan" ? ask.src.code : "", ask.src.party || ask.src.bank || ask.src.description].filter(Boolean).join(" · "))}</b>${isLine(tab) ? ` ${show(rem(ask.src))} remaining. ` : " "}${isLine(tab) ? `<button type="button" class="btn small primary" data-cf="g-clear" data-key="${esc(ask.key)}">${tab === "ar" ? "Collected in full" : "Paid in full"}</button><button type="button" class="btn small" data-cf="g-wrong" data-key="${esc(ask.key)}">Entered by mistake</button>` : `<button type="button" class="btn small primary" data-cf="g-del" data-key="${esc(ask.key)}">${tab === "plan" ? "Take out of this week's plan" : "Delete this row"}</button>`}<button type="button" class="btn small ghost" data-cf="g-keep">Keep it</button></div>` : "";
+    const err = Object.values(G.err)[0], canAdd = !(isLine(tab) && G.closed);
     return `<section class="xl">
-      <div class="xl-bar"><button class="btn primary small" data-cf="g-save" ${n ? "" : "disabled"}>Save${n ? ` ${n} change${n > 1 ? "s" : ""}` : ""}</button><button class="btn small" data-cf="g-discard" ${n ? "" : "disabled"}>Discard</button><button class="btn small" data-cf="g-add">+ Add row</button><button class="btn small" data-cf="g-add" data-n="10">+ 10 rows</button>
-        ${tab !== "plan" ? `<label class="small muted" style="margin-left:auto">Show from <input type="date" data-cfc="grfrom" value="${esc(from())}"></label>` : ""}</div>
-      <div class="small muted xl-hint">${esc(sh.hint)} Tip: copy rows in Excel and paste them into the first cell of a row.</div>
-      ${err ? `<div class="cf-note neg">${esc(err.msg)}</div>` : ""}
-      <div class="xl-scroll"><table class="xl-grid"><thead><tr><th class="rn"></th>${cols.map((col) => `<th style="min-width:${col.w}px" class="${col.t === "num" || col.t === "ro" ? "num" : ""}">${esc(col.label)}</th>`).join("")}<th class="xd"></th></tr></thead>
-        <tbody>${body || `<tr><td colspan="${cols.length + 2}" class="muted xl-empty">No rows yet. Press “+ Add row”, or paste rows from Excel.</td></tr>`}<tr class="xl-addrow" data-cf="g-add"><th class="rn">+</th><td colspan="${cols.length + 1}" class="muted">Add a row</td></tr></tbody></table></div>
-      <div class="xl-foot">${totals}</div>
-      <div class="xl-tabs">${tabs}</div>
-      <datalist id="gr-banks">${banks.map((b) => `<option value="${esc(b)}">`).join("")}</datalist><datalist id="gr-codes">${codes.map((x) => `<option value="${esc(x)}">`).join("")}</datalist></section>`;
+      ${W.length > 1 ? `<div class="xl-bar"><label for="grUnit" class="small muted">Unit</label><select id="grUnit" data-cfc="grunit"><option value="all">All units</option>${W.map((u) => `<option value="${esc(u)}" ${S.scope === u ? "selected" : ""}>${esc(h.uname(u))}</option>`).join("")}</select><button class="btn small" data-cf="g-who">${G.who ? "Hide who has filled in" : "Who has filled in"}</button></div>${G.who ? whoTable() : ""}` : ""}
+      <div class="xl-tabs top" role="tablist">${TABS.map((k) => `<button type="button" role="tab" aria-selected="${k === tab}" class="xl-tab${k === tab ? " on" : ""}" data-cf="g-tab" data-v="${k}">${SHEETS[k].label}${pending(k).length ? ` <span class="xl-dot" title="Not saved yet">${pending(k).length}</span>` : ""}</button>`).join("")}</div>
+      <div class="xl-bar in">${dateBar(tab)}<span class="xl-acts">${canAdd ? `<button class="btn small" data-cf="g-add">+ Add row</button><button class="btn small" data-cf="g-add" data-n="10">+ 10 rows</button>` : ""}${tab === "bank" && us.length === 1 && !G.back ? `<button class="btn small" data-cf="g-banks" title="One row for each bank account, opening with the last closing balance">Fill in all banks</button>` : ""}<button class="btn small" data-cf="g-discard" ${n ? "" : "disabled"}>Discard</button><button class="btn primary small" data-cf="g-save" ${n ? "" : "disabled"}>Save${n ? ` ${n} change${n > 1 ? "s" : ""}` : ""}</button></span></div>
+      <div class="small muted xl-hint">${esc(sh.hint)}</div>${err ? `<div class="cf-note neg" role="alert">${esc(err.msg)}</div>` : ""}${askBar}
+      <div class="xl-scroll"><table class="xl-grid"><thead><tr><th class="rn${isLine(tab) ? " code" : ""}">${isLine(tab) ? "Line" : ""}</th>${cols.map((col) => `<th style="min-width:${col.w}px" class="${col.t === "num" || col.t === "ro" ? "num" : ""}">${esc(col.label)}</th>`).join("")}<th class="xd"></th></tr></thead>
+        <tbody>${body || `<tr><td colspan="${cols.length + 2}" class="muted xl-empty">${emptyText(tab)}</td></tr>`}${canAdd ? `<tr class="xl-addrow" data-cf="g-add"><th class="rn">+</th><td colspan="${cols.length + 1}">Add a row</td></tr>` : ""}</tbody></table></div>
+      <div class="xl-foot">${totals(tab, all)}${all.length > rows.length ? `<button class="lnk" data-cf="g-more">Showing ${rows.length} of ${all.length}. Show more</button>` : ""}</div>
+      <datalist id="gr-banks">${banks.map((b) => `<option value="${esc(b)}">`).join("")}</datalist><datalist id="gr-codes">${codes}</datalist><datalist id="gr-types">${types.map((x) => `<option value="${esc(x)}">`).join("")}</datalist></section>`;
   }
 
   // ---------- editing ----------
-  const colsOf = (tab) => SHEETS[tab].cols().filter((x) => x.t !== "ro");
+  const colsOf = (tab, vr) => SHEETS[tab].cols().filter((x) => x.t !== "ro" && !(x.fixed && vr && vr.src));
+  const put = (tab, key, k, v) => { (G.edits[tab][key] = G.edits[tab][key] || {})[k] = v; };
+  const paint = (tab, key, k, v) => { const el = document.querySelector(`[data-g="${tab}"][data-key="${CSS.escape(key)}"][data-k="${k}"]`); if (el && el !== document.activeElement) el.value = v; };
   function setField(tab, key, k, raw) {
     const col = SHEETS[tab].cols().find((x) => x.k === k); if (!col || col.t === "ro") return;
-    let v = String(raw ?? "").trim(); if (col.t === "date") v = toIso(v); if (col.t === "sel") { const o = col.opts.find((x) => String(x[0]).toLowerCase() === v.toLowerCase() || String(x[1]).toLowerCase() === v.toLowerCase()); v = o ? o[0] : v; }
-    (G.edits[tab][key] = G.edits[tab][key] || {})[k] = col.t === "num" || col.t === "date" || col.t === "sel" ? v : String(raw ?? "");
-    delete G.err[key];
-    if (tab === "bank" && ["opening", "inflow", "outflow"].includes(k) && !(G.edits.bank[key] && G.edits.bank[key]._ct)) autoClose(key);
-    if (tab === "bank" && k === "closing") G.edits.bank[key]._ct = true;
+    let v = String(raw ?? ""); if (col.t !== "text") v = v.trim(); if (col.t === "date") v = toIso(v);
+    if (col.t === "sel") { const o = col.opts.find((x) => [x[0], x[1]].some((q) => String(q).toLowerCase() === v.toLowerCase())); v = o ? o[0] : v; }
+    const vr = rowsOf(tab).find((r) => r.key === key); delete G.err[key];
+    // typed back to what is saved: no longer a change
+    if (vr && vr.src && (col.t === "num" ? r2(toNum(v)) === r2(toNum(srcVal(tab, vr.src, k))) && toNum(v) !== null : v.trim() === srcVal(tab, vr.src, k).trim())) { if (G.edits[tab][key]) { delete G.edits[tab][key][k]; if (!Object.keys(G.edits[tab][key]).length) delete G.edits[tab][key]; } }
+    else put(tab, key, k, v);
+    if (tab === "bank" && vr) {
+      if (k === "bank" && !vr.src && val(tab, vr, "opening") === "") { const p = lastClosing(val(tab, vr, "unit"), v, val(tab, vr, "day")); if (p !== null) { put(tab, key, "opening", String(p)); paint(tab, key, "opening", show(p)); } }
+      if (k !== "closing" && k !== "day" && k !== "unit") { const g = (q) => toNum(val(tab, vr, q)) || 0; if (!["opening", "inflow", "outflow"].some((q) => Number.isNaN(toNum(val(tab, vr, q))))) { const cl = r2(g("opening") + g("inflow") - g("outflow")); put(tab, key, "closing", String(cl)); paint(tab, key, "closing", show(cl)); } }
+    }
+    // a line's code on a new row brings its details
+    if (k === "itemCode" && vr && !vr.src) { const it = lineByCode(v); if (it) { const set = tab === "plan" ? { unit: it.unit, kind: it.kind, party: it.party, description: it.description, expected: String(it.expected || "").slice(0, 10), planned: val(tab, vr, "planned") || String(rem(it)) } : { unit: it.unit, party: val(tab, vr, "party") || it.party, description: val(tab, vr, "description") || it.description, typeCode: val(tab, vr, "typeCode") || it.typeCode }; for (const [q, x] of Object.entries(set)) { put(tab, key, q, x || ""); paint(tab, key, q, q === "planned" ? show(x) : x || ""); } } }
   }
-  function autoClose(key) {
-    const vr = rowsOf("bank").find((r) => r.key === key); if (!vr) return;
-    const g = (k) => toNum(val("bank", vr, k)), o = g("opening") || 0, i = g("inflow") || 0, u = g("outflow") || 0;
-    if ([o, i, u].some(Number.isNaN)) return; const cl = Math.round((o + i - u) * 100) / 100;
-    (G.edits.bank[key] = G.edits.bank[key] || {}).closing = String(cl); G.edits.bank[key]._cl = true;
-    const el = document.querySelector(`[data-g="bank"][data-key="${CSS.escape(key)}"][data-k="closing"]`); if (el) el.value = String(cl);
-  }
-  function onInput(el) { const tr = el.closest("tr"); setField(el.dataset.g, el.dataset.key, el.dataset.k, el.value); if (tr) tr.classList.add("dirty"); refreshBar(); }
+  const lastClosing = (u, bank, d) => { const r = S.bank.filter((b) => b.unit === u && norm(b.bank) === norm(bank) && b.day < d).sort((a, b) => b.day.localeCompare(a.day))[0]; return r ? num(r.closing) : null; };
+  function onInput(el) { setField(el.dataset.g, el.dataset.key, el.dataset.k, el.value); const tr = el.closest("tr"), t = el.dataset.g; if (tr) tr.classList.toggle("dirty", isNew(t, el.dataset.key) ? filled(t, el.dataset.key) : touched(t, el.dataset.key)); refreshBar(); }
   function refreshBar() { const n = changed(), b = document.querySelector('[data-cf="g-save"]'), d = document.querySelector('[data-cf="g-discard"]'); if (b) { b.disabled = !n; b.textContent = n ? `Save ${n} change${n > 1 ? "s" : ""}` : "Save"; } if (d) d.disabled = !n; }
-  const newRow = (tab) => { const key = "n" + ++G.seq; G.news[tab].push(key); return key; };
-  function focusCell(tab, key, k) { G.focus = { tab, key, k }; c.render(); setTimeout(() => { const f = G.focus; if (!f) return; const e = document.querySelector(`[data-g="${f.tab}"][data-key="${CSS.escape(f.key)}"][data-k="${f.k}"]`); if (e) { e.focus(); if (e.select) e.select(); } G.focus = null; }, 0); }
+  function focusCell(tab, key, k) { G.focus = { tab, key, k }; c.render(); setTimeout(() => { const f = G.focus; G.focus = null; if (!f) return; const e = document.querySelector(`[data-g="${f.tab}"][data-key="${CSS.escape(f.key)}"][data-k="${f.k}"]`); if (e) { e.focus(); if (e.select) e.select(); } }, 0); }
   function onPaste(e) {
     const el = e.target, tab = el.dataset.g, txt = (e.clipboardData || window.clipboardData).getData("text"); if (!/[\t\n]/.test(txt.replace(/\r?\n$/, ""))) return; e.preventDefault();
-    const lines = txt.replace(/\r/g, "").replace(/\n$/, "").split("\n").map((l) => l.split("\t")), cols = colsOf(tab), c0 = cols.findIndex((x) => x.k === el.dataset.k), keys = G.keys[tab], r0 = Number(el.dataset.r);
-    lines.forEach((cells, i) => { let key = keys[r0 + i]; if (!key) { key = newRow(tab); keys.push(key); } cells.forEach((t, j) => { const col = cols[c0 + j]; if (col) setField(tab, key, col.k, t); }); });
-    focusCell(tab, keys[r0], el.dataset.k);
+    const lines = txt.replace(/\r/g, "").replace(/\n$/, "").split("\n").map((l) => l.split("\t")), startNew = isNew(tab, el.dataset.key), k0 = el.dataset.k;
+    // into a new row: fill the empty new rows and add more, never run on into saved rows. Into a saved row: the rows below it, then new ones.
+    const keys = startNew ? G.news[tab].map((n) => n.key) : G.keys[tab].filter((k) => !isNew(tab, k)), r0 = keys.indexOf(el.dataset.key);
+    lines.forEach((cells, i) => { let key = keys[r0 + i]; if (!key) { key = newRow(tab); keys.push(key); } const cols = colsOf(tab, isNew(tab, key) ? null : { src: true }), c0 = cols.findIndex((x) => x.k === k0); cells.forEach((t, j) => { const col = cols[c0 + j]; if (col) setField(tab, key, col.k, t); }); });
+    focusCell(tab, keys[r0], k0);
   }
   function onKey(e) {
-    const el = e.target; if (e.key !== "Enter" || !el.dataset.g || e.shiftKey) return; e.preventDefault();
-    const tab = el.dataset.g, keys = G.keys[tab], r = Number(el.dataset.r); let key = keys[r + 1]; if (!key) key = newRow(tab);
-    focusCell(tab, key, el.dataset.k);
+    const el = e.target; if (!el.dataset.g || el.tagName === "SELECT" || !["Enter", "ArrowDown", "ArrowUp"].includes(e.key) || (e.key !== "Enter" && el.getAttribute("list"))) return; e.preventDefault();
+    const tab = el.dataset.g, r = Number(el.dataset.grow) + (e.key === "ArrowUp" || (e.key === "Enter" && e.shiftKey) ? -1 : 1), k = el.dataset.k, next = document.querySelector(`[data-g="${tab}"][data-grow="${r}"][data-k="${k}"]`);
+    if (next) { next.focus(); if (next.select) next.select(); } else if (e.key === "Enter" && !e.shiftKey && !(isLine(tab) && G.closed)) focusCell(tab, newRow(tab), k);
   }
 
   // ---------- saving ----------
-  const allUnitKey = (r) => `${r.unit}|${r.bank || "All banks"}|${r.day}`;
+  const saveWeek = (it, w, planned) => c.api().saveCfWeek(A(), { unit: it.unit, week: w, itemId: it.id, kind: it.kind, planned: r2(planned), due: String(it.expected || "").slice(0, 10), rolled: false });
+  // Before a balance goes down (by hand today, or by an upload on the day of its file), keep what that week planned for the line, so "planned" still shows the full figure and "done" what came off.
+  async function keepPlan(it, on) { const d = on || today(), w = weekStart(d), p = weekPlan({ items: [it], log: S.log, week: S.week }, w, d)[0]; return p && !p.saved ? saveWeek(it, w, p.planned) : { ok: true }; }
+
   async function save() {
-    const A_ = A(), jobs = [];
-    for (const tab of ["plan", "daily", "bank"]) for (const vr of rowsOf(tab)) { if (!touched(tab, vr.key)) continue; if (!vr.src && !hasContent(tab, vr.key)) continue; jobs.push({ tab, vr }); }
-    if (!jobs.length) return;
-    G.err = {}; const bad = (j, k, msg) => { G.err[j.vr.key] = { k, msg: `${SHEETS[j.tab].label}, row ${G.keys[j.tab].indexOf(j.vr.key) + 1}: ${msg}` }; }, built = [];
-    for (const j of jobs) {
-      const g = (k) => String(val(j.tab, j.vr, k) ?? "").trim(), n = (k) => toNum(val(j.tab, j.vr, k)), unit = g("unit") || h.writableUnits()[0];
-      if (!h.writableUnits().includes(unit)) { bad(j, "unit", "you cannot edit this unit"); continue; }
-      if (j.tab === "plan") {
-        const amt = n("amount"), due = toIso(g("expected")); if (amt === null || Number.isNaN(amt) || amt <= 0) { bad(j, "amount", "write the amount (above zero)"); continue; } if (!isoOk(due)) { bad(j, "expected", "write the due date, like 2026-12-24"); continue; } if (!g("party") && !g("description")) { bad(j, "party", "write who it is from or to, or a description"); continue; }
-        const base = j.vr.src || h.todayRow(g("kind"));
-        built.push({ j, save: () => c.api().saveCfItem(A_, h.itemRow({ ...base, id: j.vr.src ? j.vr.src.id : undefined, unit, kind: g("kind") || "out", party: g("party"), description: g("description"), amount: amt, total: j.vr.src ? base.total : amt, expected: due, priority: g("priority") || "Normal", section: base.section || "operating", enteredOn: base.enteredOn || today(), status: "open", settledOn: "" })) });
-      } else if (j.tab === "daily") {
-        const amt = n("amount"), day = toIso(g("day")), kind = g("kind"), bank = g("bank"), code = g("itemCode").toUpperCase(), it = code ? S.items.find((i) => i.code && i.code.toUpperCase() === code) : null;
-        if (!isoOk(day)) { bad(j, "day", "write the date, like 2026-12-10"); continue; } if (!["in", "out"].includes(kind)) { bad(j, "kind", "choose In or Out"); continue; } if (!bank) { bad(j, "bank", "write the bank"); continue; } if (amt === null || Number.isNaN(amt) || amt <= 0) { bad(j, "amount", "write the amount (above zero)"); continue; } if (code && !it) { bad(j, "itemCode", `no plan line has the code ${code}`); continue; }
-        const old = j.vr.src, prev = old && old.itemId && (!it || old.itemId !== it.id) ? old.itemId : null;
-        built.push({ j, save: async () => { const res = await c.api().saveCfLog(A_, h.logRow({ ...(old || {}), id: old ? old.id : undefined, unit, day, kind, bank, amount: amt, currency: "ETB", party: g("party"), description: g("description"), typeCode: g("typeCode"), itemId: it ? it.id : "", itemCode: it ? it.code : "", note: old ? old.note || "" : "" })); if (res && res.error) return res;
-          if (it) { const e = await h.syncLine(it.id, amt, day, old ? old.id : undefined); if (e && e.error) return e; } if (prev) { const e = await h.syncLine(prev, 0, null, old.id); if (e && e.error) return e; } return res; } });
-      } else {
-        const day = toIso(g("day")), bank = g("bank"); if (!isoOk(day)) { bad(j, "day", "write the date, like 2026-12-10"); continue; } if (!bank) { bad(j, "bank", "write the bank account"); continue; }
-        const o = n("opening") ?? 0, i = n("inflow") ?? 0, u = n("outflow") ?? 0, cl0 = n("closing"); if ([o, i, u, cl0].some((x) => Number.isNaN(x))) { bad(j, "opening", "the balances must be numbers"); continue; }
-        const closing = cl0 === null ? Math.round((o + i - u) * 100) / 100 : cl0, row = { unit, day, bank, opening: o, inflow: i, outflow: u, closing }, old = j.vr.src;
-        built.push({ j, save: async () => { const res = await c.api().saveCfBank(A_, row); if (res && res.error) return res; if (old && allUnitKey(old) !== allUnitKey(row)) return c.api().deleteCf(A_, "cf_bank", old.id); return res; } });
+    const order = ["col", "pay", "bank", "ar", "ap", "plan"], built = [], bad = (j, k, msg) => { G.err[j.vr.key] = { k, tab: j.tab, msg: `${SHEETS[j.tab].label}: ${msg}` }; }; G.err = {};
+    const W = h.writableUnits(), base = new Map(), day0 = new Map(); for (const l of S.log) if (l.itemId) base.set(l.itemId, num(base.get(l.itemId)) + num(l.amount));
+    const hit = new Set(), move = (id, d, dd) => { base.set(id, r2(num(base.get(id)) + d)); hit.add(id); if (dd) day0.set(id, dd); };
+    for (const tab of order) {
+      const src = new Map(allOf(tab).map((r) => [r.id, r]));
+      for (const key of pending(tab)) {
+        const init = G.news[tab].find((n) => n.key === key), vr = init ? { key, src: null, init } : src.has(key) ? { key, src: src.get(key) } : null; if (!vr) { delete G.edits[tab][key]; continue; }
+        const j = { tab, vr }, old = vr.src, g = (k) => String(val(tab, vr, k) ?? "").trim(), n = (k) => toNum(val(tab, vr, k)), unit = g("unit"), row = `row ${G.keys[tab].indexOf(key) + 1 || ""}`.trim();
+        if (!W.includes(unit)) { bad(j, "unit", `${row}: choose the unit`); continue; }
+        if (isDay(tab)) {
+          const amt = n("amount"), d = toIso(g("day")), code = g("itemCode"), it = lineByCode(code);
+          if (!isoOk(d)) { bad(j, "day", `${row}: write the date, like 2026-12-23`); continue; } if (d > today()) { bad(j, "day", `${row}: the date is in the future`); continue; }
+          if (!g("party") && !g("description")) { bad(j, "party", `${row}: write who it is`); continue; } if (!(amt > 0)) { bad(j, "amount", `${row}: write the amount, above zero`); continue; } if (!g("bank")) { bad(j, "bank", `${row}: write the bank`); continue; }
+          if (code && !it) { bad(j, "itemCode", `${row}: there is no line ${code}`); continue; }
+          if (it && it.kind !== KIND[tab]) { bad(j, "itemCode", `${row}: ${code} is a ${it.kind === "in" ? "receivable" : "payable"}`); continue; } if (it && it.unit !== unit) { bad(j, "itemCode", `${row}: ${code} belongs to another unit`); continue; }
+          if (old && old.itemId) move(old.itemId, -num(old.amount)); if (it) move(it.id, amt, d);
+          if (it && r2(num(it.amount) - num(base.get(it.id))) < -0.005 && !(old && old.itemId === it.id && amt <= num(old.amount))) { bad(j, "amount", `${row}: this is more than what remains on ${it.code}. Check the amount, or raise what remains on that line first`); continue; }
+          built.push({ j, save: () => c.api().saveCfLog(A(), h.logRow({ ...(old || {}), id: old ? old.id : undefined, unit, day: d, kind: KIND[tab], bank: g("bank"), amount: r2(amt), currency: (old && old.currency) || "ETB", party: g("party"), description: g("description"), typeCode: isXfer(g("typeCode")) ? "Transfer" : g("typeCode"), itemId: it ? it.id : "", itemCode: it ? it.code : "", note: g("note") })) });
+        } else if (tab === "bank") {
+          const d = toIso(g("day")), bank = g("bank"), x = ["opening", "inflow", "outflow", "closing"].map(n);
+          if (!isoOk(d)) { bad(j, "day", `${row}: write the date, like 2026-12-23`); continue; } if (d > today()) { bad(j, "day", `${row}: the date is in the future`); continue; } if (!bank) { bad(j, "bank", `${row}: write the bank account`); continue; } const wrong = x.findIndex(Number.isNaN); if (wrong >= 0) { bad(j, ["opening", "inflow", "outflow", "closing"][wrong], `${row}: write a number`); continue; }
+          const [o, i, u] = x.map((q) => q ?? 0), rowNew = { unit, day: d, bank, opening: o, inflow: i, outflow: u, closing: x[3] === null ? r2(o + i - u) : x[3], note: old ? old.note || "" : "" }, moved = old && (old.unit !== unit || old.bank !== bank || old.day !== d);
+          if ((!old || moved) && S.bank.some((b) => b.unit === unit && b.bank === bank && b.day === d)) { bad(j, "bank", `${row}: ${bank} already has a balance for ${dFull(d)}. Change that row instead`); continue; }
+          built.push({ j, save: async () => { const r = await c.api().saveCfBank(A(), rowNew); if (r && r.error) return r; return moved ? c.api().deleteCf(A(), "cf_bank", old.id) : r; } });
+        } else if (isLine(tab)) {
+          const left = n("left"), due = toIso(g("expected")); if (!g("party")) { bad(j, "party", `${row}: write the name`); continue; }
+          if (left === null || Number.isNaN(left) || left < 0 || (!old && left <= 0)) { bad(j, "left", `${row}: write what remains${old ? " (0 when nothing is left)" : ", above zero"}`); continue; } if (due && !isoOk(due)) { bad(j, "expected", `${row}: write the date, like 2026-12-23`); continue; }
+          built.push({ j, save: async () => {
+            const logged = old ? num(base.get(old.id)) : 0, typed = !old || (G.edits[tab][key] && "left" in G.edits[tab][key]), amount = typed ? amountFor(left, logged) : num(old.amount), open = r2(amount - logged) > 0.005;
+            if (old && typed && left < rem(old) - 0.005) { const k = await keepPlan(old); if (k && k.error) return k; }
+            if (old) hit.delete(old.id);
+            return c.api().saveCfItem(A(), h.itemRow({ ...(old || h.todayRow(KIND[tab])), id: old ? old.id : undefined, unit, kind: KIND[tab], party: g("party"), typeCode: g("typeCode"), ref: g("ref"), description: g("description"), expected: due, priority: g("priority") || "Normal", amount, total: old ? Math.max(originalOf(old), amount) : amount, status: open ? "open" : "settled", settledOn: open ? "" : (old && old.settledOn) || day0.get(old && old.id) || today(), section: (old && old.section) || "operating" })); } });
+        } else {
+          const pl = n("planned"), due = toIso(g("expected")), it = old || lineByCode(g("itemCode")), w = ws(); if (g("itemCode") && !it) { bad(j, "itemCode", `${row}: there is no line ${g("itemCode")}`); continue; }
+          if (pl === null || Number.isNaN(pl) || pl < 0 || (!old && pl <= 0)) { bad(j, "planned", `${row}: write the amount planned this week`); continue; } if (!g("party") && !g("description")) { bad(j, "party", `${row}: write who it is`); continue; } if (due && !isoOk(due)) { bad(j, "expected", `${row}: write the date, like 2026-12-23`); continue; }
+          built.push({ j, save: async () => {
+            const e = G.edits.plan[key] || {}; let line = it, r = { ok: true };
+            if (!line) { const x = { ...h.todayRow(g("kind") || "out"), unit, party: g("party"), description: g("description"), amount: pl, total: pl, expected: due || addDays(w, 6), section: "operating" }; r = await c.api().saveCfItem(A(), h.itemRow(x)); if (r && r.error) return r; line = { ...x, id: r.id }; }
+            else if (["party", "description", "expected", "unit"].some((k) => k in e) && old) { line = { ...line, unit, party: g("party"), description: g("description"), expected: due }; const logged = num(base.get(line.id)); r = await c.api().saveCfItem(A(), h.itemRow({ ...line, status: r2(num(line.amount) - logged) > 0.005 && line.status === "open" ? "open" : line.status })); if (r && r.error) return r; }
+            return saveWeek(line, w, pl); } });
+        }
       }
     }
-    if (G.err && Object.keys(G.err).length) { c.toast(Object.values(G.err)[0].msg); c.render(); return; }
-    await h.run(async () => { for (const b of built) { const res = await b.save(); if (res && res.error) return res; delete G.edits[b.j.tab][b.j.vr.key]; if (!b.j.vr.src) G.news[b.j.tab] = G.news[b.j.tab].filter((k) => k !== b.j.vr.key); } return { ok: true }; }, `${built.length} row${built.length === 1 ? "" : "s"} saved`);
+    const first = Object.values(G.err)[0]; if (first) { G.tab = first.tab; c.toast(first.msg); c.render(); return; } if (!built.length) return;
+    // saving the weekly plan keeps the whole list for that week, so it can still be read once the balances have moved on
+    const freeze = built.some((b) => b.j.tab === "plan") ? planRows().filter((p) => !p.saved && !(G.edits.plan[p.it.id])) : [], w0 = ws();
+    await h.run(async () => {
+      for (const b of built) { const r = await b.save(); if (r && r.error) return r; delete G.edits[b.j.tab][b.j.vr.key]; if (!b.j.vr.src) G.news[b.j.tab] = G.news[b.j.tab].filter((k) => k.key !== b.j.vr.key); }
+      for (const p of freeze) { const r = await saveWeek(p.it, w0, p.planned); if (r && r.error) return r; }
+      for (const id of hit) { const r = await h.setOpen(id, num(base.get(id)), day0.get(id)); if (r && r.error) return r; }
+      return { ok: true };
+    }, `${built.length} row${built.length === 1 ? "" : "s"} saved`);
   }
+
+  // ---------- removing ----------
   async function del(key) {
-    const tab = G.tab, vr = rowsOf(tab).find((r) => r.key === key); if (!vr) return;
-    if (!vr.src) { G.news[tab] = G.news[tab].filter((k) => k !== key); delete G.edits[tab][key]; c.render(); return; }
+    const tab = G.tab; if (isNew(tab, key)) { G.news[tab] = G.news[tab].filter((k) => k.key !== key); delete G.edits[tab][key]; delete G.err[key]; c.render(); return; }
     if (G.confirm !== tab + "|" + key) { G.confirm = tab + "|" + key; c.render(); return; }
-    G.confirm = ""; const r = vr.src, table = { plan: "cf_items", daily: "cf_log", bank: "cf_bank" }[tab];
-    const ok = await h.run(async () => { const res = await c.api().deleteCf(A(), table, r.id); if (res && res.error) return res; if (tab === "daily" && r.itemId) { const e = await h.syncLine(r.itemId, 0, null, r.id); if (e && e.error) return e; } return res; }, tab === "bank" ? "Deleted" : "Deleted. You can undo it.");
-    if (ok) { delete G.edits[tab][key]; if (tab !== "bank") S.undo = { table, id: r.id, label: tab === "plan" ? `Line ${r.code || ""} ${r.party || ""}`.trim() : `Cash entry of ${Math.round(num(r.amount)).toLocaleString("en-US")}` }; c.render(); }
+    const r = allOf(tab).find((x) => x.id === key); G.confirm = ""; if (!r) { c.render(); return; } delete G.edits[tab][key];
+    if (tab === "plan") { await h.run(() => saveWeek(r, ws(), 0), "Taken out of this week. The line stays in the receivables or payables."); return; }
+    const table = tab === "bank" ? "cf_bank" : "cf_log";
+    const ok = await h.run(async () => { const res = await c.api().deleteCf(A(), table, r.id); if (res && res.error) return res; return r.itemId ? h.setOpen(r.itemId, loggedOf(S.log.filter((l) => l.id !== r.id), r.itemId)) : res; }, "Deleted");
+    if (ok && tab !== "bank") { S.undo = { table, id: r.id, label: `The entry of ${show(r.amount)}` }; c.render(); }
+  }
+  async function clear(key) { const it = S.items.find((i) => i.id === key); G.confirm = ""; if (!it) return; delete G.edits[G.tab][key]; const logged = loggedOf(S.log, it.id);
+    await h.run(async () => { const k = await keepPlan(it); if (k && k.error) return k; return c.api().saveCfItem(A(), h.itemRow({ ...it, amount: amountFor(0, logged), total: originalOf(it), status: "settled", settledOn: today() })); }, it.kind === "in" ? "Marked as collected in full" : "Marked as paid in full"); }
+  async function wrong(key) { const it = S.items.find((i) => i.id === key); G.confirm = ""; if (!it) return; delete G.edits[G.tab][key]; if (await h.run(() => c.api().deleteCf(A(), "cf_items", it.id), "Removed")) { S.undo = { table: "cf_items", id: it.id, label: `${it.code || "Line"} ${it.party || ""}`.trim() }; c.render(); } }
+  function fillBanks() {
+    const u = units()[0], d = day(), have = new Set([...S.bank.filter((b) => b.unit === u && b.day === d).map((b) => norm(b.bank)), ...G.news.bank.map((n) => norm((G.edits.bank[n.key] || {}).bank))]);
+    const banks = [...new Set(S.bank.filter((b) => b.unit === u && b.bank !== "All banks").map((b) => b.bank))].sort().filter((b) => !have.has(norm(b))); if (!banks.length) { c.toast(have.size ? "Every bank already has a row for this day" : "No banks are known yet. Add the first ones as rows."); return; }
+    for (const b of banks) { const key = newRow("bank"), s = (k) => r2(sum(S.log.filter((l) => l.unit === u && l.day === d && l.kind === k && norm(l.bank) === norm(b)), (l) => l.amount)); setField("bank", key, "bank", b); setField("bank", key, "inflow", String(s("in"))); setField("bank", key, "outflow", String(s("out"))); }
+    c.render();
+  }
+
+  // ---------- history of one row ----------
+  async function openTrace(id, t) {
+    const it = t === "item" ? S.items.find((i) => i.id === id) : null, m = (S.m = { type: "trace", it, loading: true, rows: [], title: it ? `${it.code || "Line"} · ${it.party || it.description || ""}` : "Changes to this row", sub: it ? `Original ${show(originalOf(it))} · remaining ${show(rem(it)) || 0}` : "" }); h.drawModal();
+    try { const snap = await c.db().collection("cfhistory").where(t === "item" ? "itemId" : "rowId", "==", id).orderBy("at", "desc").limit(300).get(), hist = snap.docs.map((d) => ({ ...d.data(), id: d.id })).filter((x) => x.tbl !== "cf_week_lines"); m.rows = it ? trace(hist, it.kind) : plainTrace(hist); } catch (e) { m.fail = true; }
+    m.loading = false; if (S.m === m) h.drawModal();
+  }
+  const LBL = { day: "Date", kind: "In / out", bank: "Bank", amount: "Amount", party: "Name", description: "Description", type_code: "Type", item_code: "Line", note: "Reference", opening: "Opening", inflow: "In", outflow: "Out", closing: "Closing" };
+  const plainTrace = (hist) => hist.slice().reverse().map((x) => { const o = x.old || {}, n = x.new || {}, f = (r, k) => (typeof r[k] === "number" ? show(r[k]) : r[k] || "empty"); return { at: x.at, by: x.by, change: null, left: null, text: x.op === "INSERT" ? `Entered: ${Object.keys(LBL).filter((k) => n[k] && k !== "kind").map((k) => `${LBL[k]} ${f(n, k)}`).join(", ")}${x.src ? ` (${x.src})` : ""}` : x.op === "DELETE" || (!o.deleted_at && n.deleted_at) ? "Deleted" : o.deleted_at && !n.deleted_at ? "Brought back" : Object.keys(LBL).filter((k) => (o[k] ?? "") !== (n[k] ?? "")).map((k) => `${LBL[k]}: ${f(o, k)} → ${f(n, k)}`).join("; ") + (x.src ? ` (${x.src})` : "") }; }).filter((r) => r.text);
+  const when = (at) => { const d = new Date(new Date(at).getTime() + 3 * 36e5).toISOString(); return `${dFull(d)}, ${d.slice(11, 16)}`; };
+  const traceView = (m) => `<div class="panel-head"><h2>${esc(m.title)}</h2><span class="small muted">${esc(m.sub)}</span></div>${m.loading ? '<p class="muted">Loading…</p>' : m.fail ? '<p class="neg">The history could not be loaded. If this is the first time, the database upgrade 38 has not been run yet.</p>' : `<div class="scroll cf"><table class="cf-table"><thead><tr><th>When</th><th>What happened</th>${m.it ? '<th class="num">Change</th><th class="num">Remaining</th>' : ""}<th>By</th></tr></thead><tbody>${m.rows.map((r) => `<tr><td class="small">${esc(when(r.at))}</td><td>${esc(r.text)}</td>${m.it ? `<td class="num">${r.change > 0 ? "+" : r.change < 0 ? "−" : ""}${r.change ? show(Math.abs(r.change)) : ""}</td><td class="num"><b>${r.left === null ? "" : show(r.left) || 0}</b></td>` : ""}<td class="small">${esc(r.by)}</td></tr>`).join("") || `<tr><td colspan="5" class="muted">No changes recorded for this row since the history was switched on.</td></tr>`}</tbody></table></div>`}<div class="save-bar"><span></span><button class="btn primary" data-cf="close">Close</button></div>`;
+
+  // ---------- Excel for Group Finance's analysis: the six sheets of the chosen unit(s) ----------
+  async function download() {
+    const us = units(), wb = await XL.newBook(c, (col) => col(1, us.map(h.uname), "L_Unit")); if (!wb) return;
+    const sheet = (name, heads, widths, rows, nums, dates) => { const w = wb.addWorksheet(name, { views: [{ state: "frozen", ySplit: 1 }] }); XL.head(w, 1, heads, widths); rows.forEach((r) => w.addRow(r)); nums.forEach((i) => { w.getColumn(i).numFmt = "#,##0.00"; }); dates.forEach((i) => { w.getColumn(i).numFmt = "yyyy-mm-dd"; }); w.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: heads.length } }; }, D = (x) => (x ? XL.toDate(String(x).slice(0, 10)) : null), old = (a, b) => a.day.localeCompare(b.day);
+    sheet("Weekly plan", ["Unit", "Week from", "Line", "Collect or pay", "Who", "Description", "Due date", "Planned", "Done", "Left"], [30, 12, 12, 13, 32, 36, 12, 18, 18, 18], planRows().map((p) => [h.uname(p.it.unit), D(ws()), p.it.code, p.it.kind === "in" ? "Collect" : "Pay", p.it.party, p.it.description, D(p.date), p.planned, p.done, p.left]), [8, 9, 10], [2, 7]);
+    for (const [k, nm, who] of [["in", "Daily collection", "Received from"], ["out", "Daily payment", "Paid to"]]) sheet(nm, ["Unit", "Date", who, "Description", "Type", "Amount", "Bank", "Check no. / ref", "Line", "Entered by"], [30, 12, 32, 36, 16, 18, 22, 28, 12, 22], S.log.filter((l) => l.kind === k && us.includes(l.unit)).sort(old).map((l) => [h.uname(l.unit), D(l.day), l.party, l.description, l.typeCode, num(l.amount), l.bank, l.note, l.itemCode, l.createdBy]), [6], [2]);
+    sheet("Bank balance", ["Unit", "Date", "Bank account", "Opening", "In", "Out", "Closing"], [30, 12, 28, 18, 18, 18, 18], S.bank.filter((b) => us.includes(b.unit)).sort(old).map((b) => [h.uname(b.unit), D(b.day), b.bank, num(b.opening), num(b.inflow), num(b.outflow), num(b.closing)]), [4, 5, 6, 7], [2]);
+    for (const [k, nm, who, dn] of [["in", "Account receivable", "Customer", "Collected so far"], ["out", "Account payable", "Vendor / payee", "Paid so far"]]) sheet(nm, ["Unit", "Line", who, "Category", "Invoice / LC ref", "Description", "Due date", "Priority", "Original", dn, "Remaining", "Status", "Closed on"], [30, 12, 34, 24, 20, 36, 12, 10, 18, 18, 18, 12, 12], S.items.filter((i) => i.kind === k && us.includes(i.unit)).sort(byDue).map((i) => [h.uname(i.unit), i.code, i.party, i.typeCode, i.ref, i.description, D(i.expected), i.priority, originalOf(i), r2(originalOf(i) - rem(i)), rem(i), i.status === "open" ? "Open" : k === "in" ? "Collected" : "Paid", D(i.settledOn)]), [9, 10, 11], [7, 13]);
+    await c.saveFile(`Cash flow ${us.length === 1 ? h.ushort(us[0]) : "all units"} ${today()}.xlsx`, await wb.xlsx.writeBuffer(), "Excel saved");
   }
 
   function onAction(el) {
-    const x = el.dataset.cf;
-    if (x === "g-tab") { G.tab = el.dataset.v; G.confirm = ""; c.render(); }
-    else if (x === "g-add") { const t = G.tab; let first; for (let i = 0; i < Number(el.dataset.n || 1); i++) { const k = newRow(t); first = first || k; } focusCell(t, first, colsOf(t)[0].k); }
+    const x = el.dataset.cf, v = el.dataset.v; if (x !== "g-del") G.confirm = "";
+    if (x === "g-tab") { G.tab = v; G.max = 300; c.render(); }
+    else if (x === "g-add") { const t = G.tab; let first; for (let i = 0; i < Number(el.dataset.n || 1); i++) { const k = newRow(t); first = first || k; } focusCell(t, first, colsOf(t).find((q) => q.k !== "day" && q.k !== "itemCode").k); }
+    else if (x === "g-week") { if (pending("plan").length) { c.toast("Save or discard the changes to this week's plan first"); return; } G.news.plan = []; G.ws = v === "0" ? "" : addDays(ws(), 7 * Number(v)); c.render(); }
+    else if (x === "g-day") { G.day = v === "0" ? "" : addDays(day(), Number(v)); c.render(); }
+    else if (x === "g-goto") { G.day = v; c.render(); }
+    else if (x === "g-back") { G.back = !!v; c.render(); }
+    else if (x === "g-closed") { G.closed = !!v; c.render(); }
+    else if (x === "g-who") { G.who = !G.who; c.render(); }
+    else if (x === "g-unit") { S.scope = v; G.who = false; c.render(); }
+    else if (x === "g-more") { G.max += 300; c.render(); }
+    else if (x === "g-banks") fillBanks();
     else if (x === "g-save") save();
-    else if (x === "g-discard") { G.edits = { plan: {}, daily: {}, bank: {} }; G.news = { plan: [], daily: [], bank: [] }; G.err = {}; c.render(); }
-    else if (x === "g-del") del(el.dataset.key);
+    else if (x === "g-discard") { G.edits = blank(); G.news = none(); G.err = {}; c.render(); }
+    else if (x === "g-del") del(el.dataset.key); else if (x === "g-clear") clear(el.dataset.key); else if (x === "g-wrong") wrong(el.dataset.key); else if (x === "g-keep") c.render();
+    else if (x === "g-xl") return download();
   }
-  const setFrom = (v) => { if (v) { G.from = v; c.render(); } };
+  function onControl(k, v) { if (k === "grdate" && isoOk(v)) G.day = v === today() ? "" : v; else if (k === "grunit") S.scope = v; c.render(); }
   const editing = () => { const a = typeof document !== "undefined" && document.activeElement; return !!(a && a.dataset && a.dataset.g); };
-  return { render, onAction, onInput, onPaste, onKey, setFrom, editing, changed };
+  return { render, onAction, onInput, onPaste, onKey, onControl, editing, changed, openTrace, traceView, save, keepPlan };
 }

@@ -6,6 +6,7 @@
 //  - Bank in/out cells are sums typed as formulas ("=9000+11332"); each term is matched to a payment so every payment gets its bank, and what is left over is kept as "not listed".
 //  - The date comes from the file name; the title inside is often stale.
 import { num as n } from "./cashcalc.js";
+import { readBalances } from "./cashlines.js";
 
 export const XFER = "Transfer";
 export const norm = (s) => String(s == null ? "" : s).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -38,7 +39,6 @@ export function parseDaily(X, wb, fileName) {
     return { total, terms: total ? [total] : [] };
   };
   const bp = sheet(/^bank positions/i), dp = sheet(/^daily payment/i), dc = sheet(/^daily collection/i);
-  if (!bp) out.notes.push("No Bank Positions sheet in this file.");
   if (bp) for (let r = 5; r <= Math.min(rows(bp), 80); r++) {
     const name = at(bp, r, 2) && String(at(bp, r, 2).v).trim(); if (!name) continue; if (/^total/i.test(name)) break;
     const i = terms(at(bp, r, 5)), o = terms(at(bp, r, 6)), op = n(at(bp, r, 4) && at(bp, r, 4).v), cached = at(bp, r, 7) && typeof at(bp, r, 7).v === "number" ? at(bp, r, 7).v : null;
@@ -54,6 +54,8 @@ export function parseDaily(X, wb, fileName) {
     const g = (c) => (at(dc, r, c) ? String(at(dc, r, c).v).trim() : "");
     out.collections.push({ row: r, party, type: g(3), amount: r2(amt), bankName: g(5), date: dateOf(at(dc, r, 6) && at(dc, r, 6).v) });
   }
+  const grid = (re) => { const ws = sheet(re); return ws ? readBalances(X.utils.sheet_to_json(ws, { header: 1, raw: true, defval: "" }), dateOf) : null; };
+  out.ar = grid(/receivable/i); out.ap = grid(/payable/i);
   if (!out.day) { const ds = out.payments.map((p) => p.date).filter(Boolean).sort(); out.day = ds[ds.length - 1] || ""; if (out.day) out.notes.push("The day is not in the file name: taken from the payment dates."); }
   return out;
 }
@@ -89,6 +91,8 @@ export const descType = (party, desc) => {   // a code finance already uses, onl
 
 export function planFile(f, ctx) {
   // ctx: { unit, items, log, bank (saved bank rows), types, used (Map itemId -> amount already planned) }
+  // the app keeps its own bank names ("CBE"), the file says "Cash at bank CBE": compare them as the import saves them, or a second upload would count twice
+  const nm = (b) => norm(shortBank(ctx.bankName ? ctx.bankName(b) : b));
   const warn = [], rows = [], ignored = [], day = f.day, banks = f.banks.map((b) => ({ ...b, inLeft: b.inTerms ? [...b.inTerms] : null, outLeft: b.outTerms ? [...b.outTerms] : null }));
   const add = (r) => rows.push({ id: `${f.name}#${rows.length}`, include: true, unit: ctx.unit, ...r });
   if (!day) warn.push("The day could not be read from the file name.");
@@ -133,8 +137,11 @@ export function planFile(f, ctx) {
   // the bank balance against the saved ones
   const bankRows = [];
   for (const b of banks) {
-    const saved = (ctx.bank || []).filter((x) => x.unit === ctx.unit && x.bank === b.name && x.day < day).sort((a, c) => c.day.localeCompare(a.day))[0], moved = b.in !== 0 || b.out !== 0;
-    if (!moved && (saved || !b.opening || (ctx.baselined && ctx.baselined.has(b.name)))) continue; if (!moved && ctx.baselined) ctx.baselined.add(b.name);
+    const saved = (ctx.bank || []).filter((x) => x.unit === ctx.unit && nm(x.bank) === nm(b.name) && x.day < day).sort((a, c) => c.day.localeCompare(a.day))[0], moved = b.in !== 0 || b.out !== 0;
+    // a bank without movement is left out only when its balance is already known to be this one; otherwise the total would be short of the file's
+    const run = ctx.run || new Map(), prev = run.has(nm(b.name)) ? run.get(nm(b.name)) : saved ? n(saved.closing) : null; run.set(nm(b.name), b.closing);
+    const sameDay = (ctx.bank || []).some((x) => x.unit === ctx.unit && nm(x.bank) === nm(b.name) && x.day === day && Math.abs(n(x.closing) - b.closing) < 1);
+    if (!moved && !sameDay && (prev === null ? !b.opening : Math.abs(prev - b.opening) < 1)) continue;
     const flags = []; if (saved && Math.abs(n(saved.closing) - b.opening) > 1) flags.push(`opening ${b.opening.toLocaleString("en-US")} is not the saved closing ${n(saved.closing).toLocaleString("en-US")} of ${saved.day}`);
     bankRows.push({ id: `${f.name}@${b.name}`, include: true, bank: b.name, opening: r2(b.opening), in: r2(b.in), out: r2(b.out), closing: b.closing, baseline: !moved, flags });
   }
@@ -151,14 +158,14 @@ export function planFile(f, ctx) {
     if (r.itemId && ctx.used) ctx.used.set(r.itemId, n(ctx.used.get(r.itemId)) + r.amount);
   }
   // already recorded
-  for (const r of rows) r.dupe = (ctx.log || []).some((l) => l.unit === ctx.unit && l.day === r.day && l.kind === r.kind && Math.abs(n(l.amount) - r.amount) < 0.005 && (norm(l.bank) === norm(r.bank) || !l.bank || !r.bank) && (norm(l.party) === norm(r.party) || r.type === "in-unlisted" || r.type === "out-unlisted")), r.include = !r.dupe;
-  for (const b of bankRows) { const s = (ctx.bank || []).find((x) => x.unit === ctx.unit && x.bank === b.bank && x.day === day); b.saved = !!s; if (s && Math.abs(n(s.inflow) - b.in) < 0.005 && Math.abs(n(s.outflow) - b.out) < 0.005) { b.dupe = true; b.include = false; } }
+  for (const r of rows) r.dupe = (ctx.log || []).some((l) => l.unit === ctx.unit && l.day === r.day && l.kind === r.kind && Math.abs(n(l.amount) - r.amount) < 0.005 && (nm(l.bank) === nm(r.bank) || !l.bank || !r.bank) && (norm(l.party) === norm(r.party) || r.type === "in-unlisted" || r.type === "out-unlisted")), r.include = !r.dupe;
+  for (const b of bankRows) { const s = (ctx.bank || []).find((x) => x.unit === ctx.unit && nm(x.bank) === nm(b.bank) && x.day === day); b.saved = !!s; if (s && Math.abs(n(s.inflow) - b.in) < 0.005 && Math.abs(n(s.outflow) - b.out) < 0.005 && Math.abs(n(s.closing) - b.closing) < 1) { b.dupe = true; b.include = false; } }
   return { name: f.name, day, rows, bankRows, warn, ignored, notes: f.notes, banksTotal: { opening: r2(banks.reduce((a, b) => a + b.opening, 0)), in: r2(banks.reduce((a, b) => a + b.in, 0)), out: r2(banks.reduce((a, b) => a + b.out, 0)) } };
 }
 
 // Files in day order; the closing of one day should be the opening of the next.
 export function planAll(files, ctx) {
-  const used = new Map(), baselined = new Set(), plans = files.slice().sort((a, b) => (a.day || "").localeCompare(b.day || "") || a.name.localeCompare(b.name)).map((f) => planFile(f, { ...ctx, used, baselined }));
+  const used = new Map(), run = new Map(), plans = files.slice().sort((a, b) => (a.day || "").localeCompare(b.day || "") || a.name.localeCompare(b.name)).map((f) => planFile(f, { ...ctx, used, run }));
   for (let i = 1; i < plans.length; i++) { const a = plans[i - 1], b = plans[i]; if (a.day && b.day && a.banksTotal.opening + a.banksTotal.in - a.banksTotal.out && Math.abs(a.banksTotal.opening + a.banksTotal.in - a.banksTotal.out - b.banksTotal.opening) > 1)
     b.warn.push(`Opening cash ${b.banksTotal.opening.toLocaleString("en-US")} is not the closing of ${a.day} (${r2(a.banksTotal.opening + a.banksTotal.in - a.banksTotal.out).toLocaleString("en-US")}): a day may be missing between the two files.`); }
   return plans;

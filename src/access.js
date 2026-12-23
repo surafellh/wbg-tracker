@@ -84,9 +84,9 @@ export const projectsCanCreate = (p) => matrixOn(p) ? (capLevel(p, "projects_wri
 export const supportMember = (p) => matrixOn(p) ? !!p.unit && capLevel(p, "support_log") !== "none" : !!p && ["leader", "planning", "manager", "staff"].includes(p.role) && !!p.unit;
 // does this person decide any kind of request at all? (shows the Approvals counters)
 export const decidesAny = (p) => matrixOn(p) ? ["decide_group", "decide_chief", "decide_planning", "decide_ask"].some((k) => capLevel(p, k) !== "none") || isAdmin(p) : !!p && (isAdmin(p) || ["leader", "planning", "manager"].includes(p.role));
-// May this person see the cash flow / change it? (the group finance function and the DCEO are rules of the default matrix)
-export const cashView = (p) => matrixOn(p) ? cap(p, "cash_view") : !!p && (p.role === "super_admin" || p.unit === "group-finance-function" || (p.roleRaw === "executive" && p.title === "DCEO"));
-export const cashWrite = (p) => matrixOn(p) ? cap(p, "cash_write") : !!p && (p.role === "super_admin" || p.unit === "group-finance-function");
+// Cash flow: see it / fill it in, for one unit (or anywhere, when no unit is given). "own" = only their own unit's sheets.
+export const cashWrite = (p, unit) => matrixOn(p) ? cap(p, "cash_write", unit) : !!p && (p.role === "super_admin" || p.unit === "group-finance-function");
+export const cashView = (p, unit) => matrixOn(p) ? cap(p, "cash_view", unit) || cap(p, "cash_write", unit) : cashWrite(p) || (!!p && p.roleRaw === "executive" && p.title === "DCEO");
 export const seesOnlyOwnDept = (p) => !!p && p.role === "staff";
 export const roleText = (p) => (!p ? "" : p.role === "executive" ? (p.title || "CEO / DCEO") : p.role === "super_admin" ? "Group Strategy" : (ROLE_LABEL[p.roleRaw || p.role] || p.role));
 
