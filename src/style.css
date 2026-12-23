@@ -1391,3 +1391,6 @@ td.c-acc{min-width:150px}td.c-acc select,td.c-acc input{width:100%;margin-bottom
 .cf label.muted{opacity:1;color:var(--muted)}
 .xl-ask{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .xl-grid tr.asked td,.xl-grid tr.asked td.ro{background:var(--warn-bg) !important}
+.xl-match{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:10px;background:var(--surface)}
+.xl-match select{max-width:360px}
+.cf .cf-table td .pill{white-space:nowrap}

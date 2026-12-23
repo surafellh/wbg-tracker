@@ -30,18 +30,49 @@ export function weekPlan({ items, log, week }, ws, today) {
   return out;
 }
 
+// ---------- which daily entry explains what was taken off a line ----------
+// Units lower the balance in the accounts pages and list the payment in the daily sheet, without saying the two are the same. The amounts say it:
+// equal, or equal after the tax the payer keeps back, or several entries that add up. `taken` = original - amount = what came off without a daily entry.
+export const MATCHED = "Matched with the daily sheet", ACCEPTED = "Taken off without a daily entry (accepted)";
+export const takenOf = (it) => r2(originalOf(it) - num(it.amount));
+const RATES = [[1, "same amount"], [1 - 0.03 / 1.15, "less 3% withholding tax"], [0.97, "less 3% withholding tax"], [1 - 0.075 / 1.15, "less half of the VAT"], [1 - 0.105 / 1.15, "less half of the VAT and 3% withholding tax"]];
+const SAME = { payroll: "salary", salaries: "salary", rental: "rent" }, SKIP = new Set("the and for from to of on in by plc pc trading month payment pay bank purchase service request 2026 2027 nov dec oct sep addis ababa".split(" "));
+const wordsOf = (...x) => new Set(norm(x.join(" ")).split(" ").map((w) => SAME[w] || w).filter((w) => w.length > 2 && !SKIP.has(w) && !/^\d+$/.test(w)));
+const shared = (it, l) => { const a = wordsOf(it.party, it.description, it.typeCode); let n = 0; for (const w of wordsOf(l.party, l.party ? l.description : "")) if (a.has(w) || [...a].some((v) => v.length > 5 && w.length > 5 && lev(v, w) <= 1)) n++; return n; };
+const dayGap = (a, b) => (Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 864e5;
+export function withheld(it, log) { const t = takenOf(it), l = loggedOf(log, it.id); return t > 1 && l > 1 ? (RATES.slice(1).find(([r]) => Math.abs((l + t) * r - l) <= 1) || [])[1] || "" : ""; }
+export function matchTaken(items, log, unit) {
+  const lines = items.filter((i) => i.unit === unit && takenOf(i) > 1 && !String(i.note || "").includes(ACCEPTED) && !withheld(i, log)), free = log.filter((l) => l.unit === unit && !l.itemId && !/^transfer/i.test(l.typeCode || "")), used = new Set(), done = new Map();
+  const near = (it, l) => l.kind === it.kind && !used.has(l.id) && l.day >= addDays(it.enteredOn || l.day, -7) && (it.status === "open" || !it.settledOn || (dayGap(l.day, it.settledOn) <= 21 && dayGap(it.settledOn, l.day) <= 7));
+  const take = (it, logs, why) => { logs.forEach((l) => used.add(l.id)); done.set(it.id, { it, logs, why, taken: takenOf(it), sure: true }); };
+  // one entry, the amount fits to the birr. With no word in common it counts only when the entry has no name at all and nothing else fits
+  for (const strict of [true, false]) for (const it of lines) {
+    if (done.has(it.id)) continue; const t = takenOf(it);
+    for (const [r, why] of RATES) { const c = free.filter((l) => near(it, l) && Math.abs(num(l.amount) - t * r) <= Math.min(1, t * 0.0005)).map((l) => ({ l, n: shared(it, l) })).sort((a, b) => b.n - a.n); if (!c.length) continue;
+      if (strict ? c[0].n > 0 : t >= 1000 && c.length === 1 && !c[0].l.party && lines.filter((q) => q !== it && !done.has(q.id) && Math.abs(takenOf(q) - t) < 1).length === 0) { take(it, [c[0].l], why); break; } }
+  }
+  // several entries that share a word with the line and add up to it
+  for (const it of lines) {
+    if (done.has(it.id)) continue; const t = takenOf(it), tol = Math.max(1, t * 0.0001), c = free.filter((l) => near(it, l) && num(l.amount) <= t + tol && shared(it, l) > 0).sort((a, b) => num(b.amount) - num(a.amount)).slice(0, 14); let best = null;
+    const go = (i, left, pick) => { if (pick.length > 1 && Math.abs(left) <= tol && (!best || Math.abs(left) < Math.abs(best.left) - 0.005)) best = { left, pick: [...pick] }; if (i >= c.length || pick.length >= 8 || left < -tol) return; go(i + 1, r2(left - num(c[i].amount)), [...pick, c[i]]); go(i + 1, left, pick); };
+    go(0, t, []); if (best) take(it, best.pick, `${best.pick.length} entries that add up`);
+  }
+  return lines.map((it) => done.get(it.id) || { it, taken: takenOf(it), sure: false, logs: free.filter((l) => near(it, l) && !used.has(l.id)).map((l) => ({ l, n: shared(it, l), d: Math.abs(num(l.amount) - takenOf(it)) / takenOf(it) })).filter((x) => x.n > 0 || x.d < 0.15).sort((a, b) => b.n - a.n || a.d - b.d).slice(0, 8).map((x) => x.l) });
+}
+
 // ---------- the trace: what happened to one line, oldest first, with what remained after each step ----------
 const money = (v) => num(v).toLocaleString("en-US", { maximumFractionDigits: 2 });
 export function trace(hist, kind) {
-  const rows = hist.slice().sort((a, b) => String(a.at).localeCompare(String(b.at)) || num(a.id) - num(b.id)), logs = new Map(), out = []; let amount = null, open = true;
-  const verb = kind === "in" ? "Collected" : "Paid", left = () => (amount === null ? null : open ? Math.max(0, r2(amount - [...logs.values()].reduce((a, x) => a + x, 0))) : 0);
+  const rows = hist.slice().sort((a, b) => String(a.at).localeCompare(String(b.at)) || num(a.id) - num(b.id)), logs = new Map(), out = []; let amount = null, open = true, pend = 0;
+  const verb = kind === "in" ? "Collected" : "Paid", left = () => (amount === null ? null : open ? Math.max(0, r2(amount - pend - [...logs.values()].reduce((a, x) => a + x, 0))) : 0);
   for (const h of rows) {
     const o = h.old || {}, n = h.new || {}, say = [], was = left(), src = h.src ? ` (${h.src})` : "";
     if (h.tbl === "cf_log") {
       const live = h.op !== "DELETE" && !n.deleted_at && n.item_id === h.itemId, had = logs.has(h.rowId), r = live ? n : had ? o : n;
       if (live) logs.set(h.rowId, num(n.amount)); else logs.delete(h.rowId);
       const where = `${r.day || ""}${r.bank ? ", " + r.bank : ""}`;
-      if (live && !had) say.push(`${verb} ${money(n.amount)} on ${where}`);
+      if (live && !had && pend > 0.005) { pend = Math.max(0, r2(pend - num(n.amount))); say.push(`${verb} ${money(n.amount)} on ${where}: matched with what was taken off`); }
+      else if (live && !had) say.push(`${verb} ${money(n.amount)} on ${where}`);
       else if (!live && had) say.push(`${verb.toLowerCase() === "paid" ? "Payment" : "Collection"} of ${money(o.amount)} on ${where} taken off this line`);
       else if (live && num(o.amount) !== num(n.amount)) say.push(`Daily entry of ${n.day} changed from ${money(o.amount)} to ${money(n.amount)}`);
       else if (live && o.day !== n.day) say.push(`Daily entry of ${money(n.amount)} moved from ${o.day} to ${n.day}`);
@@ -50,6 +81,8 @@ export function trace(hist, kind) {
       if (h.op === "INSERT") { amount = num(n.amount); open = (n.status || "open") === "open"; say.push(`Line added with ${money(n.amount)}${n.expected ? `, due ${n.expected}` : ""}${src}`); }
       else {
         if (amount === null) { amount = num(o.amount); open = (o.status || "open") === "open"; }
+        // matching a daily entry with money already taken off changes nothing in what remains: the entry itself tells the story
+        if (h.src === MATCHED) { pend = r2(pend + num(n.amount) - num(amount)); amount = num(n.amount); continue; }
         const before = left(); amount = num(n.amount); const wasOpen = (o.status || "open") === "open"; open = (n.status || "open") === "open"; const now = left();
         if (!o.deleted_at && n.deleted_at) say.push("Removed as a mistake"); else if (o.deleted_at && !n.deleted_at) say.push("Brought back");
         if (wasOpen && !open) say.push(before > 0.005 ? `Removed as ${kind === "in" ? "collected" : "paid"} in full: ${money(before)} taken off${src}` : `Fully ${kind === "in" ? "collected" : "paid"}, line closed`);
@@ -67,6 +100,8 @@ export function trace(hist, kind) {
 
 // ---------- receivables / payables read from the units' Excel: compare with what is saved ----------
 export const norm = (s) => String(s == null ? "" : s).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const lev = (a, b) => { let p = Array.from({ length: b.length + 1 }, (_, j) => j); for (let i = 1; i <= a.length; i++) { const q = [i]; for (let j = 1; j <= b.length; j++) q[j] = Math.min(p[j] + 1, q[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = q; } return p[b.length]; };
+const alike = (x, y) => { const a = norm(x), b = norm(y); return !!a && (a === b || (Math.min(a.length, b.length) >= 6 && lev(a, b) <= 2)); };
 const key = (r) => [r.party, r.ref, r.description, r.typeCode].map(norm).join("|");
 export function compareBalances(rows, items, log, unit, kind) {
   const by = new Map(); for (const l of log) if (l.itemId) by.set(l.itemId, num(by.get(l.itemId)) + num(l.amount));
@@ -78,9 +113,16 @@ export function compareBalances(rows, items, log, unit, kind) {
   pass((r, p) => key(r) === p.k);
   pass((r, p) => P(r, p) && same(r.amount, p.left));
   pass((r, p) => P(r, p) && ((r.ref && norm(r.ref) === norm(p.it.ref)) || (r.description && norm(r.description) === norm(p.it.description))) && r.amount <= p.left + 0.01);
+  // a name with a typo and the same amount (Fasica / Fasika)
+  pass((r, p) => same(r.amount, p.left) && alike(r.party, p.it.party));
+  // the same line described in other words, when it is the only one left of that name and category ("Tax of Agust-Oct 26" became "Tax of Oct 26")
+  const grp = (party, cat) => norm(party) + "|" + norm(cat), count = (list) => list.reduce((m, k) => m.set(k, (m.get(k) || 0) + 1), new Map());
+  const cR = count(todo.filter((t) => !t.hit).map((t) => grp(t.r.party, t.r.typeCode))), cP = count(pool.filter((p) => !p.used).map((p) => grp(p.it.party, p.it.typeCode)));
+  pass((r, p) => { const k = grp(r.party, r.typeCode); if (k !== grp(p.it.party, p.it.typeCode) || cR.get(k) !== 1 || cP.get(k) !== 1) return false; const a = new Set(norm(r.description).split(" ").filter((w) => w.length > 1)), b = norm(p.it.description).split(" ").filter((w) => w.length > 1), n = b.filter((w) => a.has(w)).length; return n >= 2 || (n > 0 && n * 2 >= Math.min(a.size, b.length)); });
+  const text = (r, it) => ["party", "description", "ref", "typeCode"].some((k) => r[k] && norm(r[k]) !== norm(it[k]));
   for (const { r, hit } of todo) {
     if (!hit) { res.push({ act: "add", r, to: r.amount }); continue; }
-    const act = same(r.amount, hit.left) ? (r.expected && r.expected !== String(hit.it.expected || "").slice(0, 10) ? "date" : "same") : r.amount < hit.left ? "lower" : "raise";
+    const act = same(r.amount, hit.left) ? ((r.expected && r.expected !== String(hit.it.expected || "").slice(0, 10)) || text(r, hit.it) ? "date" : "same") : r.amount < hit.left ? "lower" : "raise";
     res.push({ act, r, it: hit.it, from: hit.left, to: r.amount });
   }
   for (const p of pool) if (!p.used) res.push({ act: "clear", it: p.it, from: p.left, to: 0 });
