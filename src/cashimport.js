@@ -14,7 +14,7 @@ export function createImport(h, T) {
   const known = (unit) => h.knownBanks(unit).map((name) => ({ name, inTerms: null, outTerms: null }));
 // the app's name for a bank of the file: the same name, or the same name with a typo. "Dashen Bank" and "Dashen Bank 2" stay two accounts.
   const words = (x) => shortBank(x).toLowerCase().split(/[^a-z0-9]+/).filter((w) => w && w !== "bank").length;
-  const appBank = (unit, name) => { const s = shortBank(name), k = known(unit), same = k.find((x) => x.name.toLowerCase() === s.toLowerCase()); if (same) return same.name; const c = k.filter((x) => words(x.name) === words(s)), m = c.length ? matchBank(s, c, 0, "in") : null;
+  const appBank = (unit, name) => { const k = known(unit), s = shortBank(name).replace(/^(.*\D)[\s-]+1$/, (all, x) => (k.find((b) => b.name.toLowerCase().replace(/\s*bank$/, "") === x.trim().toLowerCase().replace(/\s*bank$/, "")) || { name: all }).name), same = k.find((x) => x.name.toLowerCase() === s.toLowerCase()); if (same) return same.name; const c = k.filter((x) => words(x.name) === words(s)), m = c.length ? matchBank(s, c, 0, "in") : null;
     // the file lists both names: two accounts, however alike ("Hibret Bank" and "Hbret BANK")
     const inFile = m && T.imp && T.imp.files.some((f) => f.banks.some((b) => shortBank(b.name).toLowerCase() === m.name.toLowerCase())); return m && !inFile ? m.name : s; };
   const replan = () => {
@@ -108,7 +108,7 @@ export function createImport(h, T) {
       }
       // the remaining balances: the amount off a line is worked out against what was recorded, this upload included
       // first upload of a new week: keep last week's list as it stood, so its plan can still be read later
-      if (bal && bal.day && !bal.stale) { const pw = addDays(weekStart(bal.day), -7), lines = weekPlan({ items: items0.filter((i) => (i.enteredOn || "") <= addDays(pw, 6)), log: log0, week: S.week }, pw, addDays(pw, 6)).filter((x) => !x.saved);
+      if (bal && bal.day && !bal.stale && !log0.concat(S.bank).some((x) => x.unit === unit && x.day >= weekStart(bal.day) && x.day < bal.day)) { const pw = addDays(weekStart(bal.day), -7), lines = weekPlan({ items: items0.filter((i) => (i.enteredOn || "") <= addDays(pw, 6)), log: log0, week: S.week }, pw, addDays(pw, 6)).filter((x) => !x.saved);
         for (let i = 0; i < lines.length; i += 6) { const rs = await Promise.all(lines.slice(i, i + 6).map((x) => h.grid.saveWeek(x.it, pw, x.planned))), e = rs.find((x) => x && x.error); if (e) return e; } }
       const jobs = []; if (bal) for (const k of ["ar", "ap"]) if (bal[k] && bal[k].on) for (const r of bal[k].rows) if (r.act !== "same" || touched.has(r.it.id)) jobs.push({ r, kind: k === "ar" ? "in" : "out" });
       const one = async ({ r, kind }) => {
