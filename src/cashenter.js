@@ -1,80 +1,19 @@
-// Cash flow, "Enter data": the one place Group Finance puts cleaned, final numbers in.
-//   1. the plan: what is to be collected and paid (a line at a time, or an Excel sheet);
-//   2. what really happened: finance's daily files (the preview comes first, nothing is saved until it is confirmed).
-// Management only reads "This week". Everything on that page comes from what is entered here.
-import * as XL from "./cashxl.js";
-import { num, sum, addDays, MONTHS } from "./cashcalc.js";
-
-const dFull = (iso) => { if (!iso) return ""; const [y, m, d] = String(iso).slice(0, 10).split("-").map(Number); return `${d} ${MONTHS[m - 1]} ${y}`; };
-const dMini = (iso) => { if (!iso) return ""; const [, m, d] = String(iso).slice(0, 10).split("-").map(Number); return `${d} ${MONTHS[m - 1]}`; };
+// Cash flow, "Enter data": the units' six sheets (cashgrid.js) with the upload of their Excel on top (cashimport.js).
+import { addDays, MONTHS } from "./cashcalc.js";
+const dMini = (iso) => { const [, m, d] = String(iso).slice(0, 10).split("-").map(Number); return `${d} ${MONTHS[m - 1]}`; };
 
 export function createEnter(h) {
-  const { S, c, esc } = h, A = h.A, mny = h.money;
-  const E = (S.enter = { more: 30 });
-  const today = () => c.todayIso;
-
-  // ---------- daily files ----------
+  const { S, c, esc } = h;
+  // days of the last two weeks without a bank report, for one unit (Sundays are not counted)
   function missingDays() {
-    const units = h.scopeUnits().filter((u) => S.bank.some((b) => b.unit === u)); if (!units.length) return [];
-    const have = new Set(S.bank.filter((b) => units.includes(b.unit)).map((b) => b.day)), first = [...have].sort()[0], out = [];
-    for (let k = 14; k >= 0; k--) { const d = addDays(today(), -k); if (d >= first && !have.has(d)) out.push(d); }
+    const w = h.writableUnits(), u = S.scope !== "all" && w.includes(S.scope) ? S.scope : w.length === 1 ? w[0] : ""; if (!u) return [];
+    const have = new Set(S.bank.filter((b) => b.unit === u).map((b) => b.day)), first = [...have].sort()[0], out = []; if (!first) return [];
+    for (let k = 14; k >= 1; k--) { const d = addDays(c.todayIso, -k); if (d >= first && !have.has(d) && new Date(d + "T00:00:00Z").getUTCDay() !== 0) out.push(d); }
     return out;
   }
-  function dailyCard() {
-    const days = [...new Set(S.bank.map((b) => b.day))].sort(), last = days[days.length - 1], miss = missingDays();
-    return `<section class="cf-card"><div class="cf-split"><h3>2. What really happened: finance's daily files</h3></div>
-      <div class="small muted">Pick finance's daily files (the Wagwago_Cash_Flow files, or a zip of them). You see a preview first. Cash in, cash out and every bank balance come from these files.</div>
-      <div class="toolbar"><button class="btn primary small" data-cf="t-imp-pick">Import daily files</button><input type="file" id="cfImportDaily" accept=".xlsx,.xls,.zip" multiple hidden></div>
-      <div class="small">${last ? `Latest bank report: <b>${esc(dFull(last))}</b>.` : "No bank report yet."}${miss.length ? ` <span class="neg">No file for: ${miss.map((d) => esc(dMini(d))).join(", ")}.</span>` : last ? " No missing days in the last two weeks." : ""}</div>
-      ${h.imp ? h.imp.renderPanel() : ""}</section>`;
-  }
-
-
   function renderEnter() {
-    if (!h.canWrite()) return `<div class="cf-body"><div class="empty"><b>Enter data</b>Only Group Finance enters cash data.</div></div>`;
-    const days = [...new Set(S.bank.map((b) => b.day))].sort(), last = days[days.length - 1], miss = missingDays();
-    return `<div class="cf-body"><div class="cf-card"><div class="toolbar"><button class="btn small" data-cf="t-imp-pick">Import daily files</button><input type="file" id="cfImportDaily" accept=".xlsx,.xls,.zip" multiple hidden><button class="btn small" data-cf="en-dl">Download Excel sheet for the plan</button><button class="btn small" data-cf="en-pick">Upload the filled plan sheet</button><input type="file" id="cfUploadPlan" accept=".xlsx,.xls" hidden></div>
-      <div class="small">${last ? `Latest bank report: <b>${esc(dFull(last))}</b>.` : "No bank report yet."}${miss.length ? ` <span class="neg">No file for: ${miss.map((d) => esc(dMini(d))).join(", ")}.</span>` : last ? " No missing days in the last two weeks." : ""}</div>${h.imp ? h.imp.renderPanel() : ""}</div>${h.grid.render()}</div>`;
+    const miss = missingDays();
+    return `<div class="cf-body"><div class="xl-top"><button class="btn small" data-cf="t-imp-pick">Upload the unit's Excel</button><input type="file" id="cfImportDaily" accept=".xlsx,.xls,.zip" multiple hidden><button class="btn small" data-cf="g-xl">Download to Excel</button>${miss.length ? `<span class="small neg">No bank balance for ${miss.map((d) => esc(dMini(d))).join(", ")}</span>` : ""}</div>${h.imp.renderPanel()}${h.grid.render()}</div>`;
   }
-
-  // ---------- the Excel sheet ----------
-  async function download() {
-    const units = h.writableUnits(); if (!units.length) { c.toast("You cannot edit any unit's cash flow"); return; }
-    const names = units.map((u) => h.uname(u)), wb = await XL.newBook(c, (col) => { col(1, names, "L_Unit"); col(2, ["Collect", "Pay"], "L_Kind"); col(3, ["High", "Normal", "Low"], "L_Pri"); }); if (!wb) return;
-    const ws = wb.addWorksheet("Plan", { views: [{ showGridLines: false, state: "frozen", ySplit: 1 }] }), heads = ["Unit", "Collect or Pay", "Who", "Description", "Amount (ETB)", "Due date", "Priority"];
-    XL.head(ws, 1, heads, [34, 14, 30, 36, 18, 14, 12]); const last = 300;
-    XL.listV(ws, 1, 2, last, "L_Unit", "Pick the unit from the list."); XL.listV(ws, 2, 2, last, "L_Kind", "Collect or Pay."); XL.listV(ws, 7, 2, last, "L_Pri", "High, Normal or Low.", true); XL.numV(ws, 5, 2, last, 0); XL.dateV(ws, 6, 2, last);
-    for (let r = 2; r <= last; r++) { ws.getCell(r, 5).numFmt = "#,##0.00"; ws.getCell(r, 6).numFmt = "yyyy-mm-dd"; }
-    XL.infoSheet(wb, "How to fill in the plan", ["One row for each payment or each expected collection.", "Unit and Collect or Pay: pick from the list.", "Who: the payee or the customer. Description: what it is for.", "Amount: what is still to be paid or collected, in ETB.", "Due date: the day it should be paid or collected. Every row needs one.", "Priority is optional (High, Normal or Low). Leave it empty for Normal.", "Upload it on Enter data. A row that is already in the plan (same unit, who, amount and due date) is skipped, so uploading twice is safe."]);
-    await c.saveFile(`Cash plan ${today()}.xlsx`, await wb.xlsx.writeBuffer(), "Excel saved");
-  }
-  async function upload(file) {
-    const units = h.writableUnits(); if (!units.length) { c.toast("You cannot edit any unit's cash flow"); return; } const bk = await XL.readBook(c, file); if (!bk) return; const { X, wb } = bk;
-    const uMap = new Map(); units.forEach((u) => [h.uname(u), h.ushort(u), c.unitName(u), u].forEach((n) => uMap.set(XL.norm(n), u)));
-    const sheets = XL.readSheets(X, wb, /^plan$/i); if (!sheets.length) { c.toast("No “Plan” sheet found. Use the sheet from this page."); return; }
-    const rep = { add: 0, same: 0, skip: 0, notes: [] }, jobs = [], bad = (line, why) => { rep.skip++; rep.notes.push(`Row ${line}: ${why}`); };
-    const key = (u, k, who, amt, d) => [u, k, XL.norm(who), Math.round(num(amt) * 100), d].join("|"), have = new Set(S.items.filter((i) => i.status === "open").map((i) => key(i.unit, i.kind, i.party || i.description, i.amount, String(i.expected || "").slice(0, 10))));
-    const rows = sheets[0].rows;
-    for (let i = 1; i < rows.length; i++) {
-      const r = rows[i], line = i + 1; if (!r.some((x) => String(x).trim() !== "")) continue;
-      const [uV, kV, who, desc, amtV, dateV, priV] = r, unit = uMap.get(XL.norm(uV)), k = String(kV).trim(), kind = /^(c|in|r)/i.test(k) ? "in" : /^(p|out)/i.test(k) ? "out" : "", amt = XL.money(amtV), date = XL.serialToIso(dateV), pri = /^h/i.test(String(priV)) ? "High" : /^l/i.test(String(priV)) ? "Low" : "Normal", name = String(who).trim(), d = String(desc).trim();
-      if (!unit) { bad(line, `unit “${uV}” not found or not yours`); continue; } if (!kind) { bad(line, "write Collect or Pay"); continue; } if (!name && !d) { bad(line, "write who it is, or a description"); continue; }
-      if (amt === null || amt <= 0) { bad(line, "needs an amount above zero"); continue; } if (!date) { bad(line, "needs a due date"); continue; }
-      const kk = key(unit, kind, name || d, amt, date); if (have.has(kk)) { rep.same++; continue; } have.add(kk); jobs.push({ unit, kind, name, d, amt, date, pri });
-    }
-    await h.run(async () => {
-      for (const j of jobs) { const res = await c.api().saveCfItem(A(), h.itemRow({ unit: j.unit, kind: j.kind, party: j.name, description: j.d, ref: "", typeCode: "", bucket: 1, amount: j.amt, total: j.amt, currency: "ETB", priority: j.pri, expected: j.date, status: "open", settledOn: "", note: "", enteredOn: today(), section: "operating", unplanned: false, firstWeek: "" })); if (res && res.error) return res; rep.add++; }
-      return { ok: true };
-    });
-    const lines = []; if (rep.add) lines.push(`New lines added: <b>${rep.add}</b>.`); if (rep.same) lines.push(`Already in the plan, skipped: <b>${rep.same}</b>.`); if (rep.skip) lines.push(`<b>${rep.skip}</b> row${rep.skip > 1 ? "s were" : " was"} not used. Fix ${rep.skip > 1 ? "them" : "it"} in the file and upload again.`); if (!lines.length) lines.push("The sheet has no rows to add.");
-    S.m = { type: "result", title: "Upload finished", lines, notes: rep.notes }; h.drawModal();
-  }
-
-  async function onAction(el) {
-    const x = el.dataset.cf;
-    if (x === "en-dl") await download();
-    else if (x === "en-pick") { const i = document.getElementById("cfUploadPlan"); if (i) i.click(); }
-    else if (x === "en-more") { E.more += 30; c.render(); }
-  }
-  return { renderEnter, onAction, upload };
+  return { renderEnter };
 }

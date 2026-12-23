@@ -7,7 +7,7 @@ import { SEED_UNITS, SEED_PLANS, SEED_ACTIVITY } from "./seedData.js";
 import { SEED_SUPPORT } from "./seedSupport.js";
 import { addisWeekStart, addisLockWeek, addisToday } from "./rules.js";
 import { DEFAULT_TYPES } from "./cashcalc.js";
-import { baseRole, isAdmin, activityAll, matrixOn, cap, fullRead, unitRead, unitMember, unitLead, canUndo, canFeedback, canEditDepartments, visiblePlan, deptOnlyFor, outsideOwnDept, mergeSave, mergeScope, deptOk, canDecide, routeStage } from "./access.js";
+import { baseRole, isAdmin, activityAll, matrixOn, cap, fullRead, unitRead, unitMember, unitLead, canUndo, canFeedback, canEditDepartments, visiblePlan, deptOnlyFor, outsideOwnDept, mergeSave, mergeScope, deptOk, canDecide, routeStage, cashView, cashWrite } from "./access.js";
 
 const URL_ = import.meta.env.VITE_SUPABASE_URL;
 export const IS_TEST_ENV = !URL_ || String(URL_).includes("pnipdrnpksaglmesifje");   // the test Supabase project (or no database at all)
@@ -34,6 +34,7 @@ const COLLECTIONS = {
   cfbank: { table: "cf_bank", map: { unit: "unit_id", bank: "bank", day: "day", opening: "opening", inflow: "inflow", outflow: "outflow", closing: "closing", note: "note", updatedBy: "updated_by", updatedAt: "updated_at" }, ts: ["updatedAt"] },
   cflog: { table: "cf_log", map: { unit: "unit_id", day: "day", kind: "kind", bank: "bank", amount: "amount", currency: "currency", party: "party", description: "description", typeCode: "type_code", itemId: "item_id", itemCode: "item_code", note: "note", fxRate: "fx_rate", createdBy: "created_by", createdAt: "created_at", updatedBy: "updated_by", updatedAt: "updated_at", deletedAt: "deleted_at", deletedBy: "deleted_by" }, ts: ["createdAt", "updatedAt", "deletedAt"], nullText: ["itemId", "deletedAt", "fxRate"] },
   cfweek: { table: "cf_week_lines", map: { unit: "unit_id", week: "week", itemId: "item_id", itemCode: "item_code", kind: "kind", planned: "planned", due: "due", rolled: "rolled", note: "note", stmt: "stmt", section: "section", party: "party", description: "description", ref: "ref", currency: "currency", rate: "rate", actual: "actual", remark: "remark", source: "source", createdBy: "created_by", createdAt: "created_at", updatedBy: "updated_by", updatedAt: "updated_at" }, ts: ["createdAt", "updatedAt"], nullText: ["due", "itemId", "rate", "actual"] },
+  cfhistory: { table: "cf_history", map: { at: "at", by: "by_name", unit: "unit_id", tbl: "tbl", rowId: "row_id", itemId: "item_id", op: "op", src: "src", old: "old_row", new: "new_row" }, ts: ["at"] },
   cfplan: { table: "cf_plan", map: { unit: "unit_id", month: "month", kind: "kind", section: "section", label: "label", amount: "amount", note: "note", updatedBy: "updated_by", updatedAt: "updated_at" }, ts: ["updatedAt"] },
   cfsettings: { table: "cf_settings", map: { value: "value", updatedAt: "updated_at" }, ts: ["updatedAt"] },
   history: { table: "row_history", map: { tbl: "tbl", rowId: "row_id", op: "op", old: "old_row", at: "changed_at", by: "changed_by" }, ts: ["at"] },
@@ -120,8 +121,8 @@ function scopeRows(a, c, items) {
   if (c === "messages") return a.id ? items.filter((x) => x.fromId === a.id || x.toId === a.id) : [];
   if (c === "actions") return items.filter((x) => own(x.unit));
   if (c.startsWith("cf")) {
-    const all = a.role === "super_admin" || a.unit === "group-finance-function" || (a.role === "executive" && a.title === "DCEO");
-    return all ? items : [];
+    const p = { ...a, roleRaw: a.roleRaw || a.rawRole || a.role };
+    return items.filter((x) => (["cftypes", "cfsettings"].includes(c) ? cashView(p) : cashView(p, x.unit)));
   }
   if (c === "projects") { const raw = a.rawRole || a.role; return items.filter((x) => ["super_admin", "executive"].includes(a.role) || raw === "lea" || (["leader", "planning", "manager"].includes(a.role) && a.unit === "pmo") || (["leader", "planning"].includes(a.role) && (a.unit === x.unit || (x.involved || []).includes(a.unit))) || (a.role === "manager" && x.unit === "niyat-consultancy" && a.unit === x.unit)); }
   if (c === "requests") return items.filter((x) => U(x.unit));
@@ -363,9 +364,9 @@ function createSupabaseData() {
 // Local mode: everything lives in this browser. Same rules as the database, for trying the app on localhost.
 // ---------------------------------------------------------------------------
 function createLocalData() {
-  const KEYS = { units: "wbg_local_units", plans: "wbg_local_plans", activity: "wbg_local_activity", requests: "wbg_local_requests", history: "wbg_local_history", support: "wbg_local_support", feedback: "wbg_local_feedback", actions: "wbg_local_actions", replies: "wbg_local_replies", messages: "wbg_local_messages", projects: "wbg_local_projects", cftypes: "wbg_local_cftypes", cfitems: "wbg_local_cfitems", cfbank: "wbg_local_cfbank", cflog: "wbg_local_cflog", cfweek: "wbg_local_cfweek", cfplan: "wbg_local_cfplan", cfsettings: "wbg_local_cfsettings" };
+  const KEYS = { units: "wbg_local_units", plans: "wbg_local_plans", activity: "wbg_local_activity", requests: "wbg_local_requests", history: "wbg_local_history", support: "wbg_local_support", feedback: "wbg_local_feedback", actions: "wbg_local_actions", replies: "wbg_local_replies", messages: "wbg_local_messages", projects: "wbg_local_projects", cftypes: "wbg_local_cftypes", cfitems: "wbg_local_cfitems", cfbank: "wbg_local_cfbank", cflog: "wbg_local_cflog", cfweek: "wbg_local_cfweek", cfhistory: "wbg_local_cfhistory", cfplan: "wbg_local_cfplan", cfsettings: "wbg_local_cfsettings" };
   const DOMAINS = ["wagwagoelectric.com", "geezinstitute.com", "wanzalogistics.com", "niyatconsultancy.com", "niyatconsultnacy.com", "trucksload.net"];
-  const SEEDS = { units: SEED_UNITS, plans: SEED_PLANS, activity: SEED_ACTIVITY, requests: [], history: [], support: SEED_SUPPORT, feedback: [], actions: [], replies: [], messages: [], projects: [], cftypes: DEFAULT_TYPES, cfitems: [], cfbank: [], cflog: [], cfweek: [], cfplan: [], cfsettings: [] };
+  const SEEDS = { units: SEED_UNITS, plans: SEED_PLANS, activity: SEED_ACTIVITY, requests: [], history: [], support: SEED_SUPPORT, feedback: [], actions: [], replies: [], messages: [], projects: [], cftypes: DEFAULT_TYPES, cfitems: [], cfbank: [], cflog: [], cfweek: [], cfhistory: [], cfplan: [], cfsettings: [] };
   const listeners = new Map();
   const getStore = (c) => {
     try {
@@ -417,12 +418,21 @@ function createLocalData() {
     h.unshift({ id: String(++hid), tbl, rowId: old.id, op, old: row, at: new Date().toISOString(), by: by || null });
     setStore("history", h.slice(0, 2000));
   };
+  // the local copy of the cf_history trigger (upgrade 38), in database column names
+  const cfHist = (c, old, rec, op) => {
+    const tbl = COLLECTIONS[c].table, row = (r) => (r ? Object.fromEntries([["id", r.id], ...Object.entries(COLLECTIONS[c].map).filter(([k]) => !["createdAt", "updatedAt", "createdBy", "updatedBy"].includes(k)).map(([k, col]) => [col, r[k] === "" || r[k] === undefined ? null : r[k]])]) : null), o = row(old), n = row(rec), r = rec || old;
+    if (o && n && JSON.stringify(o) === JSON.stringify(n)) return; const list = getStore("cfhistory"), ids = c === "cfitems" ? [r.id] : c === "cflog" ? [...new Set([rec && rec.itemId, old && old.itemId].filter(Boolean))] : [];
+    for (const itemId of ids.length ? ids : [""]) list.push({ id: String(list.length + 1), at: new Date().toISOString(), by: r.updatedBy || "", unit: r.unit, tbl, rowId: r.id, itemId, op, src: (rec && rec.src) || "", old: o, new: n });
+    setStore("cfhistory", list);
+  };
+  const HISTED = ["cfitems", "cflog", "cfbank", "cfweek"];
   const put = (c, rec, by) => {
+    if (HISTED.includes(c)) { const old = getStore(c).find((x) => x.id === rec.id); cfHist(c, old, rec, old ? "UPDATE" : "INSERT"); }
     const items = getStore(c), i = items.findIndex((x) => x.id === rec.id);
     if (i >= 0) { if (c === "plans" || c === "units") keepHistory(c, items[i], "UPDATE", by); items[i] = rec; } else items.push(rec);
     setStore(c, items);
   };
-  const del = (c, id) => { const items = getStore(c), i = items.findIndex((x) => x.id === id); if (i < 0) return; if (c === "plans" || c === "units") keepHistory(c, items[i], "DELETE"); items.splice(i, 1); setStore(c, items); };
+  const del = (c, id) => { const items = getStore(c), i = items.findIndex((x) => x.id === id); if (i < 0) return; if (c === "plans" || c === "units") keepHistory(c, items[i], "DELETE"); if (HISTED.includes(c)) cfHist(c, items[i], null, "DELETE"); items.splice(i, 1); setStore(c, items); };
   const addActivity = (by, unit, week, e) => { const a = getStore("activity"); a.push({ id: e.id || Date.now().toString(36) + Math.random().toString(36).slice(2, 8), ts: new Date().toISOString(), by: by || "", unit: unit || "", week: week || "", action: e.action || "save", summary: e.summary || "", details: e.details || [], role: (A().role || "") }); setStore("activity", a); };
 
   // ----- people in test mode: pick who you are; the same rules as the database apply -----
@@ -471,8 +481,8 @@ function createLocalData() {
   const leadOk = (a, unit) => unitLead(a, unit);
   const ok = (x) => Promise.resolve({ ok: true, ...(x || {}) });
   const err = (e, x) => Promise.resolve({ error: e, ...(x || {}) });
-  const cfWrite = (a) => a.role === "super_admin" || a.unit === "group-finance-function";
-  const cfWriteAny = (a) => cfWrite(a);
+  const cfWrite = (a, unit) => cashWrite(a, unit);
+  const cfWriteAny = (a) => cashWrite(a, "*");
   const planId = (w, u) => `${w}_${u}`;
   const savePlanRaw = (auth, plan, source) => {
     const id = planId(plan.week, plan.unit), at = new Date().toISOString();
