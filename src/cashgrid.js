@@ -3,7 +3,7 @@
 // Type in the cells, paste rows from Excel, add rows, Save. Receivables and payables work as they do in Excel: type what remains, or remove the line
 // when it is fully paid. A daily row that names a line takes the amount off it. Every change is kept (cf_history) and can be traced from the row.
 import { num, sum, addDays, weekStart, MONTHS } from "./cashcalc.js";
-import { weekPlan, remainingOf, originalOf, loggedOf, amountFor, r2, trace, norm } from "./cashlines.js";
+import { weekPlan, remainingOf, originalOf, loggedOf, amountFor, r2, trace, norm, matchTaken, takenOf, MATCHED, ACCEPTED } from "./cashlines.js";
 import * as XL from "./cashxl.js";
 
 const isoOk = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s + "T00:00:00Z")) && new Date(s + "T00:00:00Z").toISOString().slice(0, 10) === s;
@@ -27,7 +27,7 @@ const blank = () => Object.fromEntries(TABS.map((t) => [t, {}])), none = () => O
 
 export function createGrid(h) {
   const { S, c, esc } = h, A = h.A, today = () => c.todayIso;
-  const G = (S.grid = { tab: "plan", ws: "", day: "", back: false, closed: false, who: false, edits: blank(), news: none(), seq: 0, err: {}, confirm: "", focus: null, keys: none(), max: 300 });
+  const G = (S.grid = { tab: "plan", ws: "", day: "", back: false, closed: false, who: false, match: false, edits: blank(), news: none(), seq: 0, err: {}, confirm: "", focus: null, keys: none(), max: 300 });
   const ws = () => G.ws || weekStart(today()), day = () => G.day || today();
   const units = () => { const w = h.writableUnits(); return S.scope !== "all" && w.includes(S.scope) ? [S.scope] : w; };
   const multi = () => units().length > 1;
@@ -43,7 +43,7 @@ export function createGrid(h) {
     { k: "amount", t: "num", label: "Amount (ETB)", w: 130 }, { k: "bank", t: "text", label: bank, w: 135, list: "gr-banks" }, { k: "note", t: "text", label: "Check no. / ref", w: 115 }, { k: "itemCode", t: "text", label: "Take off line", w: 115, list: "gr-codes" }, { k: "_left", t: "ro", label: "Line remaining", w: 120 }];
   const SHEETS = {
     plan: { label: "Weekly plan", hint: "What you will collect and pay this week. Receivables and payables due this week are here already. Change “Planned this week” if only part of it is planned. A new row is also added to Account receivable or payable.", cols: () => [{ k: "itemCode", t: "text", label: "Line", w: 100, list: "gr-codes", fixed: true }, ...unitCol(true), { k: "kind", t: "sel", label: "Collect / Pay", w: 96, opts: [["out", "Pay"], ["in", "Collect"]], fixed: true },
-      { k: "party", t: "text", label: "Who", w: 210 }, { k: "description", t: "text", label: "Description", w: 210 }, { k: "expected", t: "date", label: "Due date", w: 110 }, { k: "_left", t: "ro", label: "Remaining", w: 120 }, { k: "planned", t: "num", label: "Planned this week", w: 135 }, { k: "_wk", t: "ro", label: "Done this week", w: 120 }] },
+      { k: "party", t: "text", label: "Who", w: 165 }, { k: "description", t: "text", label: "Description", w: 165 }, { k: "expected", t: "date", label: "Due date", w: 110 }, { k: "_left", t: "ro", label: "Remaining", w: 120 }, { k: "planned", t: "num", label: "Planned this week", w: 135 }, { k: "_wk", t: "ro", label: "Done this week", w: 120 }] },
     col: { label: "Daily collection", hint: "Money received, one row each. Put the line's code in “Take off line” and the amount comes off the receivable by itself. For money moved between our own banks write Transfer as the type.", cols: () => dayCols("Received from", "Credited to bank") },
     pay: { label: "Daily payment", hint: "Money paid, one row each. Put the line's code in “Take off line” and the amount comes off the payable by itself. For money moved between our own banks write Transfer as the type.", cols: () => dayCols("Paid to", "Paid from bank") },
     bank: { label: "Bank balance", hint: "Each bank account at the end of the day. Closing = opening + in − out, unless you type it.", cols: () => [{ k: "day", t: "date", label: "Date", w: 110 }, ...unitCol(), { k: "bank", t: "text", label: "Bank account", w: 200, list: "gr-banks" }, { k: "opening", t: "num", label: "Opening", w: 135 }, { k: "inflow", t: "num", label: "In", w: 135 }, { k: "outflow", t: "num", label: "Out", w: 135 }, { k: "closing", t: "num", label: "Closing", w: 140 }] },
@@ -135,9 +135,10 @@ export function createGrid(h) {
       return `<tr class="${conf ? "asked " : ""}${(vr.src ? touched(tab, vr.key) : filled(tab, vr.key)) ? "dirty" : ""}"><th class="rn${isLine(tab) ? " code" : ""}">${tag}</th>${cols.map((col) => cell(tab, vr, col, ri)).join("")}<td class="xd">${del}</td></tr>`;
     }).join("");
     const ask = rows.find((r) => r.src && G.confirm === tab + "|" + r.key), askBar = ask ? `<div class="cf-note xl-ask" role="alertdialog"><b>${esc([isLine(tab) || tab === "plan" ? ask.src.code : "", ask.src.party || ask.src.bank || ask.src.description].filter(Boolean).join(" · "))}</b>${isLine(tab) ? ` ${show(rem(ask.src))} remaining. ` : " "}${isLine(tab) ? `<button type="button" class="btn small primary" data-cf="g-clear" data-key="${esc(ask.key)}">${tab === "ar" ? "Collected in full" : "Paid in full"}</button><button type="button" class="btn small" data-cf="g-wrong" data-key="${esc(ask.key)}">Entered by mistake</button>` : `<button type="button" class="btn small primary" data-cf="g-del" data-key="${esc(ask.key)}">${tab === "plan" ? "Take out of this week's plan" : "Delete this row"}</button>`}<button type="button" class="btn small ghost" data-cf="g-keep">Keep it</button></div>` : "";
-    const err = Object.values(G.err)[0], canAdd = !(isLine(tab) && G.closed);
+    const ms = matches(), err = Object.values(G.err)[0], canAdd = !(isLine(tab) && G.closed);
     return `<section class="xl">
       ${W.length > 1 ? `<div class="xl-bar"><label for="grUnit" class="small muted">Unit</label><select id="grUnit" data-cfc="grunit"><option value="all">All units</option>${W.map((u) => `<option value="${esc(u)}" ${S.scope === u ? "selected" : ""}>${esc(h.uname(u))}</option>`).join("")}</select><button class="btn small" data-cf="g-who">${G.who ? "Hide who has filled in" : "Who has filled in"}</button></div>${G.who ? whoTable() : ""}` : ""}
+      ${ms.length ? (G.match ? matchPanel(ms) : `<div class="xl-bar"><span class="small">${ms.length} amount${ms.length > 1 ? "s" : ""} came off the accounts without a daily entry.</span><button class="lnk" data-cf="g-match">Match them</button></div>`) : ""}
       <div class="xl-tabs top" role="tablist">${TABS.map((k) => `<button type="button" role="tab" aria-selected="${k === tab}" class="xl-tab${k === tab ? " on" : ""}" data-cf="g-tab" data-v="${k}">${SHEETS[k].label}${pending(k).length ? ` <span class="xl-dot" title="Not saved yet">${pending(k).length}</span>` : ""}</button>`).join("")}</div>
       <div class="xl-bar in">${dateBar(tab)}<span class="xl-acts">${canAdd ? `<button class="btn small" data-cf="g-add">+ Add row</button><button class="btn small" data-cf="g-add" data-n="10">+ 10 rows</button>` : ""}${tab === "bank" && us.length === 1 && !G.back ? `<button class="btn small" data-cf="g-banks" title="One row for each bank account, opening with the last closing balance">Fill in all banks</button>` : ""}<button class="btn small" data-cf="g-discard" ${n ? "" : "disabled"}>Discard</button><button class="btn primary small" data-cf="g-save" ${n ? "" : "disabled"}>Save${n ? ` ${n} change${n > 1 ? "s" : ""}` : ""}</button></span></div>
       <div class="small muted xl-hint">${esc(sh.hint)}</div>${err ? `<div class="cf-note neg" role="alert">${esc(err.msg)}</div>` : ""}${askBar}
@@ -244,6 +245,24 @@ export function createGrid(h) {
     }, `${built.length} row${built.length === 1 ? "" : "s"} saved`);
   }
 
+  // ---------- joining a daily entry with what was already taken off a line ----------
+  // What remains does not change: the line's stored amount goes up by exactly the entries that now count against it.
+  async function link(it, logs, undo) {
+    const amount = r2(num(it.amount) + sum(logs, (l) => l.amount)), res = await c.api().saveCfItem(A(), h.itemRow({ ...it, amount, total: Math.max(originalOf(it), amount) }, MATCHED)); if (res && res.error) return res;
+    if (undo) undo.push(() => c.api().saveCfItem(A(), h.itemRow(it, MATCHED)));
+    for (const l of logs) { const r = await c.api().saveCfLog(A(), { ...h.logRow({ ...l, party: l.party || it.party, description: /Add who paid\.?$/.test(l.description || "") ? `Bank inflow, matched with ${it.code || it.party}` : l.description, typeCode: l.typeCode || it.typeCode, itemId: it.id, itemCode: it.code || "" }), src: MATCHED }); if (r && r.error) return r; if (undo) undo.push(() => c.api().saveCfLog(A(), h.logRow(l))); }
+    return { ok: true };
+  }
+  const matches = () => units().flatMap((u) => matchTaken(S.items, S.log, u));
+  function matchPanel(ms) {
+    const sure = ms.filter((m) => m.sure), opt = (l) => `<option value="${esc(l.id)}">${esc(`${dFull(l.day)} · ${show(l.amount)} · ${l.party || l.description}`)}</option>`;
+    return `<div class="xl-match"><div class="xl-bar"><b>Taken off the accounts, without a daily entry</b>${sure.length ? `<button class="btn small primary" data-cf="g-linkall">Join the ${sure.length} that fit</button>` : ""}<button class="btn small ghost" data-cf="g-match">Hide</button></div><div class="small muted">The balance went down but no payment or collection was named for it. Pick the daily entry it belongs to, or accept it as it is. What remains does not change.</div>
+      <div class="scroll"><table class="cf-table"><thead><tr><th>Line</th><th class="num">Taken off</th><th>Daily entry</th><th></th></tr></thead><tbody>${ms.map((m) => `<tr><td>${esc(m.it.party || m.it.description)}<div class="small muted">${esc([m.it.code, m.it.party && m.it.description, multi() && h.ushort(m.it.unit)].filter(Boolean).join(" · "))}</div></td><td class="num">${show(m.taken)}</td><td>${m.sure ? m.logs.map((l) => `<div>${esc(dFull(l.day))} · ${show(l.amount)} · ${esc(l.party || l.description)}</div>`).join("") + `<div class="small muted">${esc(m.why)}</div>` : m.logs.length ? `<select id="mt-${esc(m.it.id)}" aria-label="Daily entry"><option value="">Choose</option>${m.logs.map(opt).join("")}</select>` : '<span class="muted">Nothing similar in the daily sheets</span>'}</td><td>${m.logs.length ? `<button class="btn small" data-cf="g-link" data-key="${esc(m.it.id)}">Join</button> ` : ""}<button class="btn small ghost" data-cf="g-accept" data-key="${esc(m.it.id)}">Accept</button></td></tr>`).join("")}</tbody></table></div></div>`;
+  }
+  async function joinOne(key) { const m = matches().find((x) => x.it.id === key); if (!m) return; let logs = m.logs; if (!m.sure) { const e = document.getElementById("mt-" + key), l = e && m.logs.find((x) => x.id === e.value); if (!l) { c.toast("Choose the daily entry first"); return; } logs = [l]; } await h.run(() => link(m.it, logs), "Joined"); }
+  async function joinAll() { const ms = matches().filter((m) => m.sure); await h.run(async () => { for (const m of ms) { const r = await link(m.it, m.logs); if (r && r.error) return r; } return { ok: true }; }, `${ms.length} joined`); }
+  async function accept(key) { const it = S.items.find((i) => i.id === key); if (it) await h.run(() => c.api().saveCfItem(A(), h.itemRow({ ...it, note: [it.note, ACCEPTED].filter(Boolean).join(". ") })), "Accepted"); }
+
   // ---------- removing ----------
   async function del(key) {
     const tab = G.tab; if (isNew(tab, key)) { G.news[tab] = G.news[tab].filter((k) => k.key !== key); delete G.edits[tab][key]; delete G.err[key]; c.render(); return; }
@@ -297,6 +316,7 @@ export function createGrid(h) {
     else if (x === "g-closed") { G.closed = !!v; c.render(); }
     else if (x === "g-who") { G.who = !G.who; c.render(); }
     else if (x === "g-unit") { S.scope = v; G.who = false; c.render(); }
+    else if (x === "g-match") { G.match = !G.match; c.render(); } else if (x === "g-link") return joinOne(el.dataset.key); else if (x === "g-linkall") return joinAll(); else if (x === "g-accept") return accept(el.dataset.key);
     else if (x === "g-more") { G.max += 300; c.render(); }
     else if (x === "g-banks") fillBanks();
     else if (x === "g-save") save();
@@ -306,5 +326,5 @@ export function createGrid(h) {
   }
   function onControl(k, v) { if (k === "grdate" && isoOk(v)) G.day = v === today() ? "" : v; else if (k === "grunit") S.scope = v; c.render(); }
   const editing = () => { const a = typeof document !== "undefined" && document.activeElement; return !!(a && a.dataset && a.dataset.g); };
-  return { render, onAction, onInput, onPaste, onKey, onControl, editing, changed, openTrace, traceView, save, keepPlan };
+  return { render, onAction, onInput, onPaste, onKey, onControl, editing, changed, openTrace, traceView, save, keepPlan, saveWeek, link };
 }

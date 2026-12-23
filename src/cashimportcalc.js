@@ -117,13 +117,24 @@ export function planFile(f, ctx) {
     const date = p.date || day; if (date !== day && p.date) warn.push(`Payment “${p.desc.slice(0, 30)}” has the date ${p.date}, not ${day}.`);
     add({ type: "pay", day: date, kind: "out", bank: b ? b.name : "", amount: p.amount, party: p.party, description: p.desc, typeCode: descType(p.party, p.desc), line: p.row });
   }
-  // collections listed for this day (old rows and the company's own transfers are not collections)
+  // Collections. The sheet is often sent on without clearing yesterday's rows: the same payer and amount as the file before (or an old date on a row already counted) counts once.
+  const K = (c) => norm(c.party) + "|" + c.amount.toFixed(2), prevC = new Set(((ctx.prev && ctx.prev.collections) || []).map(K)), old = (c) => c.date && day && c.date < day;
+  const counted = (c) => prevC.has(K(c)) || (old(c) && ((ctx.seen && ctx.seen.has(K(c))) || (ctx.log || []).some((l) => l.unit === ctx.unit && l.kind === "in" && l.day < day && l.day >= c.date && Math.abs(n(l.amount) - c.amount) < 0.005)));
   for (const c of f.collections) {
-    if (c.date && c.date !== day) { ignored.push(`Collection ${c.amount.toLocaleString("en-US")} from ${c.party} is dated ${c.date}, not ${day}: left out (the file keeps old rows).`); continue; }
-    const b = matchBank(c.bankName, banks, c.amount, "in");
-    if (isSelf(c.party)) { if (b) takeTerm(b.inLeft, c.amount); ignored.push(`Collection ${c.amount.toLocaleString("en-US")} from the company itself is a bank transfer, not a collection.`); continue; }
+    const say = `Collection ${c.amount.toLocaleString("en-US")} from ${c.party}`, hint = matchBank(c.bankName, banks, c.amount, "in"), b = hint && hasTerm(hint, "in", c.amount) ? hint : banks.find((x) => hasTerm(x, "in", c.amount)) || null;
+    if (counted(c)) { ignored.push(`${say} was already in an earlier file: not counted again.`); continue; }
+    if (ctx.seen) ctx.seen.add(K(c));
+    if (isSelf(c.party) && !b) { ignored.push(`${say} is a transfer between our own banks, already listed as one.`); continue; }
+    if (old(c) && !b) { ignored.push(`${say} is dated ${c.date} and no bank shows it on ${day}: left out.`); continue; }
     if (b) takeTerm(b.inLeft, c.amount);
-    add({ type: "coll", day, kind: "in", bank: b ? b.name : c.bankName, amount: c.amount, party: c.party, description: c.type, typeCode: "", line: c.row });
+    add({ type: "coll", day, kind: "in", bank: (b || hint) ? (b || hint).name : c.bankName, amount: c.amount, party: isSelf(c.party) ? "" : c.party, description: isSelf(c.party) ? `Written in the sheet as from ${c.party}, ${c.bankName}. Add who paid.` : c.type, typeCode: "", line: c.row, review: isSelf(c.party) });
+  }
+  // The same for the bank sheet: an amount no list explains that is the one of the file before was not cleared. It is taken out of the balance too.
+  for (const b of banks) for (const [side, left, terms] of [["in", b.inLeft, "inTerms"], ["out", b.outLeft, "outTerms"]]) {
+    if (!left) continue; const p = ctx.prev && ctx.prev.banks.find((x) => nm(x.name) === nm(b.name)), sv = !ctx.prev && (ctx.bank || []).filter((x) => x.unit === ctx.unit && nm(x.bank) === nm(b.name) && x.day < day && (Date.parse(day) - Date.parse(x.day)) / 864e5 <= 3).sort((x, y) => y.day.localeCompare(x.day))[0];
+    const was = p ? [...(p[terms] || [])] : sv ? [n(side === "in" ? sv.inflow : sv.outflow)] : [];
+    for (const t of [...left]) { const i = was.findIndex((x) => x > 0.5 && Math.abs(x - t) < 0.005); if (i < 0) continue; was.splice(i, 1); left.splice(left.indexOf(t), 1); b[side] = r2(b[side] - t); b.closing = r2(b.closing + (side === "in" ? -t : t)); b.cachedClosing = null;
+      warn.push(`${shortBank(b.name)}: the ${side === "in" ? "inflow" : "outflow"} of ${t.toLocaleString("en-US")} is the one of the file before, not cleared. Counted once, so this bank closes at ${b.closing.toLocaleString("en-US")}.`); }
   }
   // what the bank sheet shows that no list explains
   for (const b of banks) {
@@ -165,7 +176,7 @@ export function planFile(f, ctx) {
 
 // Files in day order; the closing of one day should be the opening of the next.
 export function planAll(files, ctx) {
-  const used = new Map(), run = new Map(), plans = files.slice().sort((a, b) => (a.day || "").localeCompare(b.day || "") || a.name.localeCompare(b.name)).map((f) => planFile(f, { ...ctx, used, run }));
+  const used = new Map(), run = new Map(), seen = new Set(), sorted = files.slice().sort((a, b) => (a.day || "").localeCompare(b.day || "") || a.name.localeCompare(b.name)), plans = sorted.map((f, i) => planFile(f, { ...ctx, used, run, seen, prev: i ? sorted[i - 1] : null }));
   for (let i = 1; i < plans.length; i++) { const a = plans[i - 1], b = plans[i]; if (a.day && b.day && a.banksTotal.opening + a.banksTotal.in - a.banksTotal.out && Math.abs(a.banksTotal.opening + a.banksTotal.in - a.banksTotal.out - b.banksTotal.opening) > 1)
     b.warn.push(`Opening cash ${b.banksTotal.opening.toLocaleString("en-US")} is not the closing of ${a.day} (${r2(a.banksTotal.opening + a.banksTotal.in - a.banksTotal.out).toLocaleString("en-US")}): a day may be missing between the two files.`); }
   return plans;

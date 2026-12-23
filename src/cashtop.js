@@ -47,8 +47,9 @@ export function createTop(h) {
   // The bank at the close of a day, all banks of the units in scope, with the day's own check.
   function bankDay(day) {
     const units = h.scopeUnits(), at = units.map((u) => bankAt(S.bank, u, day)), has = at.some((b) => b.has), exact = at.filter((b) => b.has && b.day === day);
-    const closing = sum(at, (b) => b.total), reported = exact.length > 0, opening = sum(exact, (b) => b.opening), inn = sum(exact, (b) => b.inflow), out = sum(exact, (b) => b.outflow);
-    const diff = reported ? Math.round((opening + inn - out - sum(exact, (b) => b.total)) * 100) / 100 : 0;
+    const rows = S.bank.filter((b) => units.includes(b.unit) && b.day === day), closing = sum(at, (b) => b.total), reported = exact.length > 0, opening = sum(rows, (b) => b.opening), inn = sum(rows, (b) => b.inflow), out = sum(rows, (b) => b.outflow);
+    // did the balance change by what came in and went out? What is left is a transfer that never arrived, a day without a file, or an entry not listed
+    const was = units.map((u) => bankAt(S.bank, u, addDays(day, -1))).filter((b) => b.has), f = dayFig(day), diff = reported && was.length ? Math.round((closing - sum(was, (b) => b.total) - (f.in - f.out)) * 100) / 100 : 0;
     return { day, last: at.reduce((m, b) => (b.day > m ? b.day : m), ""), has, reported, closing, opening, in: inn, out, diff, banks: reported ? S.bank.filter((b) => units.includes(b.unit) && b.day === day) : [] };
   }
 
@@ -75,7 +76,7 @@ export function createTop(h) {
     const rows = days.map((d, i) => {
       const f = figs[i], b = bks[i], name = `<b>${DAYN[i]}</b> <span class="small muted">${esc(dMini(d))}</span>`;
       if (!f) return `<tr><td>${name}</td><td class="num muted">–</td><td class="num muted">–</td><td class="num muted">–</td><td></td></tr>`;
-      const flag = !b.reported ? `<span class="pill s-bad" title="No bank report for this day. The balance shown is the last one reported.">No bank report</span>` : Math.abs(b.diff) > 1 ? `<span class="pill s-bad" title="Opening + in − out is not the closing balance">Does not add up</span>` : (f.xIn || f.xOut) ? `<span class="pill s-bad" title="The bank shows more cash than the entries list. Click the amount to see.">Not fully listed</span>` : "";
+      const flag = !b.reported ? `<span class="pill s-bad" title="No bank report for this day. The balance shown is the last one reported.">No bank report</span>` : Math.abs(b.diff) >= 1000 ? `<span class="pill s-bad" title="The bank balance changed by ${esc(h.plain(b.diff))} more than the cash in and cash out of this day explain. Look for a transfer that did not arrive, a day without a file, or an entry that is not listed.">${b.diff < 0 ? "−" : "+"}${esc(h.plain(Math.abs(b.diff)))} not explained</span>` : "";
       return `<tr><td>${name}</td><td class="num">${f.in || f.entries.length ? link(mny(f.in), "day|" + d + "|in") : mny(0)}</td><td class="num">${f.out || f.entries.length ? link(mny(f.out), "day|" + d + "|out") : mny(0)}</td><td class="num">${b.has ? link("<b>" + mny(b.closing, false) + "</b>", "bank|" + d, "Show each bank for this day") : '<span class="muted">–</span>'}</td><td>${flag}</td></tr>`;
     }).join("");
     const tIn = sum(figs.filter(Boolean), (f) => f.in), tOut = sum(figs.filter(Boolean), (f) => f.out);
