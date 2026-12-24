@@ -1,7 +1,7 @@
 // Cash flow, "This week": the one page for top management. Nothing is typed here; it reads the sheets the units fill in (Enter data).
 // Summary = bank balance, payments due, money expected, and the week day by day. The other tabs show each sheet as a report (cashreport.js).
 import { num, sum, etb, addDays, weekStart, bankAt, dateOf, countsIn, MONTHS, DAYN } from "./cashcalc.js";
-import { weekPlan } from "./cashlines.js";
+import { weekPlan, byOrder } from "./cashlines.js";
 import { createReport, dayFig as figOf, isXfer, gapByBank } from "./cashreport.js";
 
 const dMini = (iso) => { if (!iso) return ""; const [, m, d] = String(iso).slice(0, 10).split("-").map(Number); return `${d} ${MONTHS[m - 1]}`; };
@@ -22,12 +22,13 @@ export function createTop(h) {
 
   // The lines of one week (the rules are in cashlines.js), with how urgent each one is.
   function planLines(ws) {
+    const ord = byOrder(S.order);
     const we = addDays(ws, 6), td = today();
     return weekPlan({ items: items(), log: S.log, week: S.week }, ws, td).map((p) => {
       const days = Math.round((Date.parse(td + "T00:00:00Z") - Date.parse(p.date + "T00:00:00Z")) / 864e5), later = p.date > we;
       const urg = p.left < 0.5 ? { rank: 3, cls: "u3", text: "Done" } : we < td ? { rank: 0, cls: "u0", text: "Not " + (p.it.kind === "in" ? "collected" : "paid") } : p.date < td ? { rank: 0, cls: "u0", text: `Overdue ${days} day${days === 1 ? "" : "s"}` } : p.date === td ? { rank: 1, cls: "u1", text: "Due today" } : { rank: 2, cls: "u2", text: "Due " + (later ? dMini(p.date) : DAYN[(new Date(p.date + "T00:00:00Z").getUTCDay() + 6) % 7]) };
       return { ...p, urg };
-    }).sort((a, b) => ((a.urg.rank === 3) - (b.urg.rank === 3)) || ((PRI[a.it.priority] ?? 1) - (PRI[b.it.priority] ?? 1)) || a.date.localeCompare(b.date) || b.planned - a.planned);
+    }).sort((a, b) => ((a.urg.rank === 3) - (b.urg.rank === 3)) || ord(a, b));
   }
 
   const dayFig = (day) => figOf({ log: S.log, bank: S.bank, fx: h.fx() }, day, h.scopeUnits());
@@ -46,6 +47,7 @@ export function createTop(h) {
   const link = (label, d, title) => `<button class="lnk" type="button" data-cf="top-drill" data-d="${esc(d)}" title="${esc(title || "Show the entries behind this figure")}">${label}</button>`;
   const stat = (k, v, sub) => `<div class="cf-stat"><div class="k">${esc(k)}</div><div class="v num">${v}</div>${sub ? `<div class="small muted">${sub}</div>` : ""}</div>`;
 
+  const ordered = () => (S.order && S.order.length ? "Most important first, in the order finance set" : "High priority first, then by due date");
   // Payments and money expected: one clear table each, most urgent first.
   function planBlock(ws, rows, short) {
     const cut = short ? 5 : 15;
@@ -56,7 +58,7 @@ export function createTop(h) {
         ${rs.length ? `<div class="scroll"><table class="cf-table"><thead><tr><th>Urgency</th><th>Who</th><th>Due</th><th class="num">Planned</th><th class="num">${lbl}</th><th class="num">Left</th><th></th></tr></thead><tbody>${body}<tr class="tot"><td colspan="3"><b>Total</b></td><td class="num"><b>${mny(sum(rs, (r) => r.planned), false)}</b></td><td class="num"><b>${mny(sum(rs, (r) => r.done), false)}</b></td><td class="num"><b>${mny(lf, false)}</b></td><td></td></tr></tbody></table></div>
         ${rs.length > cut ? `<div class="pad"><button class="btn small ghost" data-cf="${short ? "top-tab" : "top-all"}" data-d="${short ? "plan" : kind}">${open ? "Show the first " + cut : "Show all " + rs.length}</button></div>` : ""}` : ""}</div>`;
     };
-    return part("out", "Payments due this week", "High priority first, then by due date. What is not paid moves to next week.", "Paid") + part("in", "Money expected this week", "High priority first, then by due date", "Received");
+    return part("out", "Payments due this week", `${ordered()}. What is not paid moves to next week.`, "Paid") + part("in", "Money expected this week", ordered(), "Received");
   }
 
   // closing balance of the last 30 days, drawn as a plain line

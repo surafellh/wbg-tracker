@@ -1307,7 +1307,7 @@ applyPlugin(jsPDF); window.jspdf = { jsPDF }; window.XLSX = XLSX;
   const DM = createMessages({
     esc, toast: (...a) => toast(...a), errText: e => errText(e), db: () => db, api: () => api, auth: () => auth(), unitName: id => unitName(id),
     badge: () => { const n = DM.unreadCount(), b = $("#msgCount"); if (b) { b.textContent = n; b.hidden = !n; } },
-    openLink: l => { if (l.kind === "task") openTaskByRef(l.unit, l.ref, l.week); else if (l.kind === "feedback") { if (X.hasFeedback(l.ref)) X.showFeedback(l.ref); else { goTab("fb"); toast("This feedback is not available to you."); } } },
+    openLink: l => { if (l.kind === "cash") goTab("cashflow"); else if (l.kind === "task") openTaskByRef(l.unit, l.ref, l.week); else if (l.kind === "feedback") { if (X.hasFeedback(l.ref)) X.showFeedback(l.ref); else { goTab("fb"); toast("This feedback is not available to you."); } } },
   });
   // counts follow the chosen level: deliverables (rolled up) or the individual tasks behind them
   const levelPlan = p => !p ? p : (state.level === "deliverables" ? rolledPlan(p) : leafPlan(p));

@@ -2,6 +2,7 @@
 // A message is text and can carry a link to a task or to a feedback thread.
 export function createMessages(c) {
   const { esc } = c;
+  const AUTO = "00000000-0000-0000-0000-000000000001";   // messages the tracker sends by itself
   const st = { list: [], people: null, open: false, with: "", compose: false, link: null, sub: null };
   const me = () => c.auth().id || "";
   const other = (m) => (m.fromId === me() ? { id: m.toId, name: m.to } : { id: m.fromId, name: m.from });
@@ -21,7 +22,7 @@ export function createMessages(c) {
   }
   async function loadPeople() { if (st.people) return; const r = await c.api().messagePeople(c.auth()); st.people = (r && r.people) || []; }
 
-  const linkChip = (l, m) => l && l.linkKind ? `<button type="button" class="btn small ghost dm-link" data-dm="go" data-k="${esc(l.linkKind)}" data-u="${esc(l.linkUnit || "")}" data-r="${esc(l.linkRef || "")}" data-w="${esc(l.linkWeek || "")}">${l.linkKind === "task" ? "Task" : "Feedback"}: ${esc(l.linkLabel || l.linkRef || "")}</button>` : "";
+  const linkChip = (l, m) => l && l.linkKind ? `<button type="button" class="btn small ghost dm-link" data-dm="go" data-k="${esc(l.linkKind)}" data-u="${esc(l.linkUnit || "")}" data-r="${esc(l.linkRef || "")}" data-w="${esc(l.linkWeek || "")}">${l.linkKind === "cash" ? "Open the cash flow" : `${l.linkKind === "task" ? "Task" : "Feedback"}: ${esc(l.linkLabel || l.linkRef || "")}`}</button>` : "";
 
   function draw() {
     let root = document.getElementById("dmMenu");
@@ -41,9 +42,9 @@ export function createMessages(c) {
       const g = convs().find((x) => x.id === st.with) || { id: st.with, name: st.withName || "", msgs: [] };
       html = `<div class="dm-head"><button class="lnk" data-dm="back">‹ Back</button><b>${esc(g.name)}</b></div>
         <div class="dm-thread" id="dmThread">${g.msgs.map((m) => `<div class="dm-msg ${m.fromId === me() ? "mine" : "theirs"}"><div class="dm-b">${esc(m.body)}${m.linkKind ? `<div>${linkChip(m, m)}</div>` : ""}</div><div class="small muted">${esc(when(m.createdAt))}</div></div>`).join("") || '<div class="small muted" style="padding:10px">No messages yet.</div>'}</div>
-        <div class="dm-pad">${st.link ? `<div class="small">Link: ${esc(st.link.linkLabel || st.link.linkRef)} <button class="lnk" data-dm="unlink">remove</button></div>` : ""}
+        ${st.with === AUTO ? `<div class="dm-pad small muted">Sent by the tracker. It cannot be answered.</div></div>` : `<div class="dm-pad">${st.link ? `<div class="small">Link: ${esc(st.link.linkLabel || st.link.linkRef)} <button class="lnk" data-dm="unlink">remove</button></div>` : ""}
         <textarea id="dmBody" rows="2" maxlength="4000" placeholder="Write a message">${esc(keep)}</textarea>
-        <div class="toolbar" style="margin-top:6px"><button class="btn primary" data-dm="send">Send</button></div></div>`;
+        <div class="toolbar" style="margin-top:6px"><button class="btn primary" data-dm="send">Send</button></div></div>`}`;
     } else {
       const cv = convs();
       html = `<div class="dm-head"><b>Messages</b><button class="btn small primary" data-dm="new">New message</button></div>
