@@ -3,7 +3,7 @@
 // the import compares them with the saved lines and records the difference. Nothing is saved until the preview is confirmed, and it can be undone.
 import { parseDaily, planAll, shortBank, matchBank, XFER } from "./cashimportcalc.js";
 import { num, sum, MONTHS, addDays, weekStart } from "./cashcalc.js";
-import { compareBalances, amountFor, originalOf, r2, matchTaken, weekPlan, laterDate } from "./cashlines.js";
+import { compareBalances, amountFor, originalOf, r2, matchTaken, weekPlan, laterDate, leaveDeleted } from "./cashlines.js";
 
 const dLong = (iso) => { if (!iso) return "?"; const [y, m, d] = iso.split("-").map(Number); return `${d} ${MONTHS[m - 1]} ${y}`; };
 
@@ -24,7 +24,7 @@ export function createImport(h, T) {
     // the balances of the newest file only: an older file would bring paid lines back
     const f = im.plans.length ? im.files.slice().sort((a, b) => (a.day || "").localeCompare(b.day || "")).filter((x) => x.ar || x.ap).pop() : null, was = im.bal ? { ar: im.bal.ar && im.bal.ar.on, ap: im.bal.ap && im.bal.ap.on } : {};
     const newest = S.bank.concat(S.log).filter((x) => x.unit === im.unit).reduce((m, x) => (x.day > m ? x.day : m), ""), stale = f && f.day && f.day < newest && S.items.some((i) => i.unit === im.unit) ? newest : "";
-    im.bal = f ? { name: f.name, day: f.day, stale, ...Object.fromEntries([["ar", "in"], ["ap", "out"]].map(([k, kind]) => [k, f[k] ? { bad: f[k].bad, rows: compareBalances(f[k].rows, S.items, S.log, im.unit, kind), on: was[k] === undefined ? !stale && f[k].rows.length > 0 : was[k] } : null])) } : null;
+    im.bal = f ? { name: f.name, day: f.day, stale, ...Object.fromEntries([["ar", "in"], ["ap", "out"]].map(([k, kind]) => [k, f[k] ? { bad: f[k].bad, ...leaveDeleted(compareBalances(f[k].rows, S.items, S.log, im.unit, kind), S.itemsAll, im.unit, kind), on: was[k] === undefined ? !stale && f[k].rows.length > 0 : was[k] } : null])) } : null;
     // With the accounts pages in the file, payments are matched afterwards by what really came off each line (matchTaken), not by a guess on the words.
     if (im.bal && im.bal.ap && im.bal.ap.on) for (const p of im.plans) for (const r of p.rows) r.itemId = "";
     const old = im.keep || {}; for (const p of im.plans) { for (const r of p.rows) if (old[r.id]) Object.assign(r, old[r.id]); for (const b of p.bankRows) if (old[b.id]) Object.assign(b, old[b.id]); }
@@ -72,7 +72,7 @@ export function createImport(h, T) {
     return `<h4>What remains, from ${esc(b.name)}</h4>${b.stale ? `<div class="cf-note warn">This file is older than the last day already entered (${esc(dLong(b.stale))}). Its balances are left out unless you tick them.</div>` : ""}` + [["ar", "Account receivable"], ["ap", "Account payable"]].map(([k, label]) => {
       const x = b[k]; if (!x) return ""; const n = (a) => x.rows.filter((r) => r.act === a), show = ["clear", "lower", "raise", "add", "date"].flatMap(n), open = im.open === k, big = n("clear").length > 5 && n("clear").length > x.rows.length / 3;
       return `<div class="cf-sub-card"><label><input type="checkbox" data-cfc="t13imp-bal" data-id="${k}" ${x.on ? "checked" : ""}> <b>${label}</b></label> <span class="small muted">${["add", "lower", "clear", "raise", "date", "same"].filter((a) => n(a).length).map((a) => `${n(a).length} ${ACT[a].toLowerCase()}`).join(" · ") || "no lines"}</span> ${show.length ? `<button class="lnk" data-cf="t-imp-show" data-v="${k}">${open ? "Hide" : "Show"} the lines</button>` : ""}
-        ${big ? `<div class="cf-note warn">${n("clear").length} saved lines are not in this file and would be marked as finished. Check that the sheet is complete.</div>` : ""}${x.bad.map((w) => `<div class="small neg">${esc(w)}</div>`).join("")}
+        ${big ? `<div class="cf-note warn">${n("clear").length} saved lines are not in this file and would be marked as finished. Check that the sheet is complete.</div>` : ""}${x.out.length ? `<div class="small muted">Not added again, because you deleted ${x.out.length > 1 ? "them" : "it"} here: ${esc(x.out.map((r) => `${r.r.party} ${plain(r.to)}`).join(", "))}</div>` : ""}${x.bad.map((w) => `<div class="small neg">${esc(w)}</div>`).join("")}
         ${open ? `<div class="scroll"><table class="cf-table"><thead><tr><th>Change</th><th>Who</th><th class="num">Saved</th><th class="num">In the file</th></tr></thead><tbody>${show.map((r) => { const q = r.r || r.it; return `<tr><td class="small">${ACT[r.act]}</td><td>${esc(q.party)}<div class="small muted">${esc([q.ref, q.description, r.r && r.r.expected].filter(Boolean).join(" · "))}</div></td><td class="num">${r.from === undefined ? "" : plain(r.from)}</td><td class="num">${plain(r.to)}</td></tr>`; }).join("")}</tbody></table></div>` : ""}</div>`; }).join("");
   }
   const balCount = (im) => (im.bal ? sum(["ar", "ap"], (k) => (im.bal[k] && im.bal[k].on ? im.bal[k].rows.filter((r) => r.act !== "same").length : 0)) : 0);
