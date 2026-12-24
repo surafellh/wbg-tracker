@@ -135,7 +135,7 @@ export function createCash(c0) {
   main.addEventListener("focusin", (e) => { if (e.target.dataset && e.target.dataset.g) GR.onFocus(e.target); });
   main.addEventListener("focusout", (e) => { if (e.target.dataset && e.target.dataset.g) GR.onBlur(); });
   main.addEventListener("paste", (e) => { if (e.target.dataset && e.target.dataset.g) GR.onPaste(e); });
-  main.addEventListener("keydown", (e) => { if (e.target.dataset && e.target.dataset.g) GR.onKey(e); });
+  main.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.closest && e.target.closest(".xl-part input")) { e.preventDefault(); document.querySelector('[data-cf="g-part"]').click(); return; } if (e.target.dataset && e.target.dataset.g) GR.onKey(e); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && S.m) closeModal(); if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && state.tab === "cashflow" && S.view === "enter" && !S.m && (!e.target.closest || !e.target.closest("input:not([data-g]),textarea")) && canWrite()) { e.preventDefault(); GR.undo(); } });
 
   const hh = { S, c, esc, A, plain, money, scopeUnits, writableUnits, allUnits, canWrite, realBank, knownBanks, lastBank, ushort, uname, itemRow, logRow, todayRow, run, undoLast, pushUndo: UN.push, drawModal, closeModal, fx, setOpen, typesEff };

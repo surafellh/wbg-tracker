@@ -1452,3 +1452,8 @@ td.c-acc{min-width:150px}td.c-acc select,td.c-acc input{width:100%;margin-bottom
 .xl-grid th.rn input{width:15px;height:15px;margin:0;flex:none;cursor:pointer;accent-color:var(--brand)}
 .xl-grid thead th.rn{padding:0}
 .xl-grid tr.picked td,.xl-grid tr.picked td.ro,.xl-grid tr.picked th.rn{background:var(--brand-soft) !important}
+.xl-part{align-items:center}.xl-pf{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;flex-basis:100%}
+.xl-pf label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted)}
+.xl-pf input,.xl-pf select{height:32px;padding:0 8px;font-size:13px;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:6px;color-scheme:inherit;max-width:100%;box-sizing:border-box}
+.xl-pf #pcAmt{text-align:right;width:150px;font-variant-numeric:tabular-nums}.xl-pf #pcLog{max-width:min(520px,80vw)}
+.xl-grp:last-of-type{border-right:0}

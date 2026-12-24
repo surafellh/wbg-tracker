@@ -89,6 +89,9 @@ export const descType = (party, desc) => {   // a code finance already uses, onl
   return "";
 };
 
+// a payment recorded on a line in the app and the same one in the unit's Excel, with the name written a little differently
+const alikeName = (a, b) => { const w = (x) => norm(x).split(" ").filter((t) => t.length > 3 && !/^(bank|trading|share|company)$/.test(t)), B = w(b); return w(a).some((x) => B.some((y) => x === y || (x.length > 5 && y.length > 5 && lev(x, y) <= 1))); };
+
 export function planFile(f, ctx) {
   // ctx: { unit, items, log, bank (saved bank rows), types, used (Map itemId -> amount already planned) }
   // the app keeps its own bank names ("CBE"), the file says "Cash at bank CBE": compare them as the import saves them, or a second upload would count twice
@@ -169,7 +172,7 @@ export function planFile(f, ctx) {
     if (r.itemId && ctx.used) ctx.used.set(r.itemId, n(ctx.used.get(r.itemId)) + r.amount);
   }
   // already recorded
-  for (const r of rows) r.dupe = (ctx.log || []).some((l) => l.unit === ctx.unit && l.day === r.day && l.kind === r.kind && Math.abs(n(l.amount) - r.amount) < 0.005 && (nm(l.bank) === nm(r.bank) || !l.bank || !r.bank) && (norm(l.party) === norm(r.party) || r.type === "in-unlisted" || r.type === "out-unlisted")), r.include = !r.dupe;
+  for (const r of rows) r.dupe = (ctx.log || []).some((l) => l.unit === ctx.unit && l.day === r.day && l.kind === r.kind && Math.abs(n(l.amount) - r.amount) < 0.005 && (nm(l.bank) === nm(r.bank) || !l.bank || !r.bank) && (norm(l.party) === norm(r.party) || (l.itemId && alikeName(l.party, r.party)) || r.type === "in-unlisted" || r.type === "out-unlisted")), r.include = !r.dupe;
   for (const b of bankRows) { const s = (ctx.bank || []).find((x) => x.unit === ctx.unit && nm(x.bank) === nm(b.bank) && x.day === day); b.saved = !!s; if (s && Math.abs(n(s.inflow) - b.in) < 0.005 && Math.abs(n(s.outflow) - b.out) < 0.005 && Math.abs(n(s.closing) - b.closing) < 1) { b.dupe = true; b.include = false; } }
   return { name: f.name, day, rows, bankRows, warn, ignored, notes: f.notes, banksTotal: { opening: r2(banks.reduce((a, b) => a + b.opening, 0)), in: r2(banks.reduce((a, b) => a + b.in, 0)), out: r2(banks.reduce((a, b) => a + b.out, 0)) } };
 }
