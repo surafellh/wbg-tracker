@@ -57,7 +57,7 @@ export function createGrid(h) {
   // ---------- rows ----------
   const inDay = (d) => (G.back ? d <= day() : d === day());
   const byDue = (a, b) => String(a.expected || "9999").localeCompare(String(b.expected || "9999")) || String(a.code || "").localeCompare(String(b.code || ""));
-  const planRows = () => weekPlan({ items: S.items.filter((i) => units().includes(i.unit)), log: S.log, week: S.week }, ws(), today());
+  const planRows = () => weekPlan({ items: S.items.filter((i) => units().includes(i.unit)), log: S.log, week: S.week, groups: S.groups }, ws(), today());
   function source(tab) {
     const us = units();
     const ord = byOrder(G.ord || S.order); if (tab === "plan") return planRows().sort((a, b) => (a.it.kind === "out" ? 0 : 1) - (b.it.kind === "out" ? 0 : 1) || (a.left < 0.5) - (b.left < 0.5) || ord(a, b)).map((p) => ({ id: p.it.id, ...p.it, src: p }));
@@ -335,7 +335,7 @@ export function createGrid(h) {
   }
   const saveWeek = (it, w, planned) => c.api().saveCfWeek(A(), { unit: it.unit, week: w, itemId: it.id, kind: it.kind, planned: r2(planned), due: String(it.expected || "").slice(0, 10), rolled: false });
   // Before a balance goes down (by hand today, or by an upload on the day of its file), keep what that week planned for the line, so "planned" still shows the full figure and "done" what came off.
-  async function keepPlan(it, on) { const d = on || today(), w = weekStart(d), p = weekPlan({ items: [it], log: S.log, week: S.week }, w, d)[0]; return p && !p.saved ? saveWeek(it, w, p.planned) : { ok: true }; }
+  async function keepPlan(it, on) { const d = on || today(), w = weekStart(d), p = weekPlan({ items: [it], log: S.log, week: S.week, groups: S.groups }, w, d)[0]; return p && !p.saved && !p.skip ? saveWeek(it, w, p.planned) : { ok: true }; }
 
   async function save() {
     const order = ["col", "pay", "bank", "ar", "ap", "plan"], built = [], bad = (j, k, msg) => { G.err[j.vr.key] = { k, tab: j.tab, msg: `${SHEETS[j.tab].label}: ${msg}` }; }; G.err = {};
@@ -373,6 +373,7 @@ export function createGrid(h) {
             return c.api().saveCfItem(A(), h.itemRow({ ...(old || h.todayRow(KIND[tab])), id: old ? old.id : undefined, unit, kind: KIND[tab], party: g("party"), typeCode: g("typeCode"), ref: g("ref"), description: g("description"), expected: due, priority: g("priority") || "Normal", amount, total: old ? Math.max(originalOf(old), amount) : amount, status: open ? "open" : "settled", settledOn: open ? "" : (old && old.settledOn) || day0.get(old && old.id) || today(), section: (old && old.section) || "operating" })); } });
         } else {
           const pl = old && g("planned") === "" ? 0 : n("planned"), due = toIso(g("expected")), it = old, w = ws();
+          if (it && pl > 0 && "planned" in (G.edits.plan[key] || {}) && groupMap(S.groups).get(it.id) === "A") { bad(j, "planned", `${row}: this line is in group A. Not collectable, so it is not planned. Change its group first`); continue; }
           if (pl === null || Number.isNaN(pl) || pl < 0 || (!old && pl <= 0)) { bad(j, "planned", `${row}: write the amount planned this week`); continue; } if (!g("party") && !g("description")) { bad(j, "party", `${row}: write who it is`); continue; } if (due && !isoOk(due)) { bad(j, "expected", `${row}: write the date, like 2026-12-23`); continue; }
           built.push({ j, save: async () => {
             const e = G.edits.plan[key] || {}; let line = it, r = { ok: true };
@@ -439,8 +440,9 @@ export function createGrid(h) {
   }
   const groupFilter = (tab) => tab === "ar" && S.groups ? groupBar({ items: S.items.filter((i) => i.kind === "in" && units().includes(i.unit) && (i.status === "open" ? !G.closed : G.closed)), map: groupMap(S.groups), left: G.closed ? originalOf : rem, on: G.grp, act: "g-gsee", attr: "v", show, esc }) : "";
   async function putInPlan() {
-    const w = weekStart(today()), inn = new Set(weekPlan({ items: S.items.filter((i) => units().includes(i.unit)), log: S.log, week: S.week }, w, today()).map((p) => p.it.id)), its = picked().filter((r) => r.src && rem(r.src) > 0.5 && !inn.has(r.src.id)).map((r) => r.src); unsel();
-    if (!its.length) { c.toast("Already in this week's plan"); c.render(); return; }
+    const w = weekStart(today()), inn = new Set(weekPlan({ items: S.items.filter((i) => units().includes(i.unit)), log: S.log, week: S.week, groups: S.groups }, w, today()).map((p) => p.it.id)), gm = groupMap(S.groups), all = picked().filter((r) => r.src && rem(r.src) > 0.5 && !inn.has(r.src.id)).map((r) => r.src), its = all.filter((it) => gm.get(it.id) !== "A"); unsel();
+    if (its.length < all.length) c.toast(`${all.length - its.length} left out: in group A. Not collectable`, "err");
+    if (!its.length) { if (!all.length) c.toast("Already in this week's plan"); c.render(); return; }
     await h.run(async () => { for (const it of its) { const r = await saveWeek(it, w, rem(it)); if (r && r.error) return r; } return { ok: true }; }, `${its.length} line${its.length > 1 ? "s" : ""} put in this week's plan`);
   }
   async function takeOut() {
@@ -477,7 +479,7 @@ export function createGrid(h) {
     const d0 = dlDay(), w0 = mode === "all" ? ws() : weekStart(d0), from = mode === "day" ? d0 : mode === "week" ? w0 : "0000", to = mode === "day" ? d0 : mode === "week" ? addDays(w0, 6) : "9999", within = (x) => x >= from && x <= to, us = units();
     const logs = S.log.filter((l) => us.includes(l.unit) && within(l.day)), banks = mode === "all" ? S.bank.filter((b) => us.includes(b.unit)) : us.flatMap((u) => [...new Set(S.bank.filter((b) => b.unit === u && within(b.day)).map((b) => b.day))].sort().flatMap((d) => banksOn(u, d))), its = S.items.filter((i) => us.includes(i.unit) && (mode === "all" || i.status === "open" || within(i.settledOn || "")));
     if (mode !== "all" && !logs.length && !banks.length) { c.toast(`Nothing was entered for ${mode === "day" ? dFull(d0) : "that week"}`); return; }
-    const plan = weekPlan({ items: S.items.filter((i) => us.includes(i.unit)), log: S.log, week: S.week }, w0, today()).sort((a, b) => (a.it.kind === "out" ? 0 : 1) - (b.it.kind === "out" ? 0 : 1) || byOrder(S.order)(a, b)), wb = await XL.newBook(c, (col) => col(1, us.map(h.uname), "L_Unit")); if (!wb) return;
+    const plan = weekPlan({ items: S.items.filter((i) => us.includes(i.unit)), log: S.log, week: S.week, groups: S.groups }, w0, today()).sort((a, b) => (a.it.kind === "out" ? 0 : 1) - (b.it.kind === "out" ? 0 : 1) || byOrder(S.order)(a, b)), wb = await XL.newBook(c, (col) => col(1, us.map(h.uname), "L_Unit")); if (!wb) return;
     const sheet = (name, heads, widths, rows, nums, dates) => { const w = wb.addWorksheet(name, { views: [{ state: "frozen", ySplit: 1 }] }); XL.head(w, 1, heads, widths); rows.forEach((r) => w.addRow(r)); nums.forEach((i) => { w.getColumn(i).numFmt = "#,##0.00"; }); dates.forEach((i) => { w.getColumn(i).numFmt = "yyyy-mm-dd"; }); w.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: heads.length } }; }, D = (x) => (x ? XL.toDate(String(x).slice(0, 10)) : null), old = (a, b) => a.day.localeCompare(b.day);
     sheet("Weekly plan", ["Unit", "Week from", "Line", "Collect or pay", "Who", "Description", "Due date", "Planned", "Done", "Left"], [30, 12, 12, 13, 32, 36, 12, 18, 18, 18], plan.map((p) => [h.uname(p.it.unit), D(w0), p.it.code, p.it.kind === "in" ? "Collect" : "Pay", p.it.party, p.it.description, D(p.date), p.planned, p.done, p.left]), [8, 9, 10], [2, 7]);
     for (const [k, nm, who] of [["in", "Daily collection", "Received from"], ["out", "Daily payment", "Paid to"]]) sheet(nm, ["Unit", "Date", who, "Description", "Type", "Amount", "Bank", "Check no. / ref", "Line", "Entered by"], [30, 12, 32, 36, 16, 18, 22, 28, 12, 22], logs.filter((l) => l.kind === k).sort(old).map((l) => [h.uname(l.unit), D(l.day), l.party, l.description, l.typeCode, num(l.amount), l.bank, l.note, l.itemCode, l.createdBy]), [6], [2]);
