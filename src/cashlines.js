@@ -131,6 +131,13 @@ export function compareBalances(rows, items, log, unit, kind) {
   return res;
 }
 
+// A line deleted in the app as not correct stays away when the unit's Excel still lists it with the same amount. Returns the rows to keep and the ones left out.
+export function leaveDeleted(res, items, unit, kind) {
+  const gone = items.filter((i) => i.deletedAt && i.unit === unit && i.kind === kind), out = [], keep = [];
+  for (const x of res) { const n = x.act === "add" ? gone.findIndex((i) => key(i) === key(x.r) && (Math.abs(num(i.amount) - x.to) < 0.01 || Math.abs(originalOf(i) - x.to) < 0.01)) : -1; if (n < 0) keep.push(x); else { gone.splice(n, 1); out.push(x); } }
+  return { rows: keep, out };
+}
+
 // Find the columns by their headings, so another unit's layout works too.
 export function readBalances(grid, toIso) {
   const H = { party: /counterparty|customer|vendor|beneficiary|supplier|payee|creditor|debtor|^name/i, due: /due date|expected.*date|collection date|payment date|^date/i, desc: /description|remark/i, cat: /category|obligation|^type/i, ref: /invoice|\bref\b|reference|lc ref/i, tier: /urgency|tier/i, pri: /priority/i, real: /realization/i, net: /expected cash/i };
