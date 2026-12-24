@@ -17,7 +17,7 @@ const KEY_ = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
 const isSupabaseConfigured = () => !!(URL_ && KEY_ && !URL_.includes("YOUR-PROJECT-REF") && !KEY_.includes("YOUR-ANON-PUBLIC-KEY"));
 
-// document field -> column. `ts` lists timestamp fields (normalised to ISO strings); `nullText` maps "" <-> NULL.
+// document field -> column. `key` is the table's own key column when it is not called id (the loader sorts by it). `ts` lists timestamp fields (normalised to ISO strings); `nullText` maps "" <-> NULL.
 const COLLECTIONS = {
   units: { table: "units", map: { name: "name", type: "type", reportsTo: "reports_to", order: "sort_order", departments: "departments", people: "people" }, ts: [] },
   plans: { table: "plans", map: { week: "week", unit: "unit_id", tasks: "tasks", wins: "wins", blockers: "blockers", asks: "asks", updatedAt: "updated_at", updatedBy: "updated_by", source: "source" }, ts: ["updatedAt"] },
@@ -36,8 +36,8 @@ const COLLECTIONS = {
   cfweek: { table: "cf_week_lines", map: { unit: "unit_id", week: "week", itemId: "item_id", itemCode: "item_code", kind: "kind", planned: "planned", due: "due", rolled: "rolled", note: "note", stmt: "stmt", section: "section", party: "party", description: "description", ref: "ref", currency: "currency", rate: "rate", actual: "actual", remark: "remark", source: "source", createdBy: "created_by", createdAt: "created_at", updatedBy: "updated_by", updatedAt: "updated_at" }, ts: ["createdAt", "updatedAt"], nullText: ["due", "itemId", "rate", "actual"] },
   cfhistory: { table: "cf_history", map: { at: "at", by: "by_name", unit: "unit_id", tbl: "tbl", rowId: "row_id", itemId: "item_id", op: "op", src: "src", old: "old_row", new: "new_row" }, ts: ["at"] },
   cfnotes: { table: "cf_notes", map: { unit: "unit_id", topic: "topic", title: "title", day: "day", kind: "kind", body: "body", byName: "by_name", byId: "by_uid", createdAt: "created_at" }, ts: ["createdAt"] },
-  cfgroups: { table: "cf_groups", map: { unit: "unit_id", itemId: "item_id", grp: "grp", updatedBy: "updated_by", updatedAt: "updated_at" }, ts: ["updatedAt"] },
-  cforder: { table: "cf_order", map: { unit: "unit_id", itemId: "item_id", pos: "pos", updatedBy: "updated_by", updatedAt: "updated_at" }, ts: ["updatedAt"] },
+  cfgroups: { table: "cf_groups", key: "item_id", map: { unit: "unit_id", itemId: "item_id", grp: "grp", updatedBy: "updated_by", updatedAt: "updated_at" }, ts: ["updatedAt"] },
+  cforder: { table: "cf_order", key: "item_id", map: { unit: "unit_id", itemId: "item_id", pos: "pos", updatedBy: "updated_by", updatedAt: "updated_at" }, ts: ["updatedAt"] },
   cfplan: { table: "cf_plan", map: { unit: "unit_id", month: "month", kind: "kind", section: "section", label: "label", amount: "amount", note: "note", updatedBy: "updated_by", updatedAt: "updated_at" }, ts: ["updatedAt"] },
   cfsettings: { table: "cf_settings", map: { value: "value", updatedAt: "updated_at" }, ts: ["updatedAt"] },
   history: { table: "row_history", map: { tbl: "tbl", rowId: "row_id", op: "op", old: "old_row", at: "changed_at", by: "changed_by" }, ts: ["at"] },
@@ -158,7 +158,7 @@ function createSupabaseData() {
     }
     return doc;
   };
-  const snapDoc = (cfg, row) => ({ id: row.id, exists: true, data: () => JSON.parse(JSON.stringify(fromRow(cfg, row))) });
+  const snapDoc = (cfg, row) => ({ id: row[cfg.key || "id"], exists: true, data: () => JSON.parse(JSON.stringify(fromRow(cfg, row))) });
   const OPS = { "==": "eq", "!=": "neq", ">": "gt", ">=": "gte", "<": "lt", "<=": "lte" };
 
   function query(colName, filters = [], ord = null, lim = null) {
@@ -170,7 +170,7 @@ function createSupabaseData() {
       return scopeRows(viewProfile, colName, items).map((o) => { const { id, ...rest } = o; return { id, exists: true, data: () => JSON.parse(JSON.stringify(rest)) }; });
     };
     if (!cfg) throw new Error(`Unknown collection: ${colName}`);
-    const col = (f) => (f === "id" ? "id" : cfg.map[f] || f);
+    const key = cfg.key || "id", col = (f) => (f === "id" ? key : cfg.map[f] || f);
     const run = async () => {
       if (colName === "plans" && (roleNow === "staff" || deptOnlyNow)) {
         let from = null, to = null;
@@ -187,7 +187,7 @@ function createSupabaseData() {
         let q = sb.from(cfg.table).select("*");
         for (const [f, op, v] of filters) q = q[OPS[op]](col(f), v);
         if (ord) q = q.order(col(ord[0]), { ascending: ord[1] !== "desc" });
-        if (!ord || col(ord[0]) !== "id") q = q.order("id");
+        if (!ord || col(ord[0]) !== key) q = q.order(key);
         const { data: page, error } = await q.range(from, from + Math.min(999, cap - data.length - 1));
         if (error) fail(error);
         data.push(...page);
@@ -222,7 +222,7 @@ function createSupabaseData() {
     return {
       id, path,
       async get() {
-        const { data, error } = await sb.from(cfg.table).select("*").eq("id", id).maybeSingle();
+        const { data, error } = await sb.from(cfg.table).select("*").eq(cfg.key || "id", id).maybeSingle();
         if (error) fail(error);
         return data ? snapDoc(cfg, data) : { id, exists: false, data: () => undefined };
       },
