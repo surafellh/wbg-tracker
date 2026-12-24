@@ -1441,3 +1441,14 @@ td.c-acc{min-width:150px}td.c-acc select,td.c-acc input{width:100%;margin-bottom
 .ask-b{padding:14px 16px}.ask-b textarea{width:100%;box-sizing:border-box;font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:10px}
 .ask-a{white-space:nowrap}.btn.ask-open{border-color:var(--brand)}
 .cf-snack{position:fixed;left:16px;bottom:16px;z-index:900;display:flex;gap:10px;align-items:center;max-width:calc(100vw - 150px);padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);box-shadow:0 8px 24px rgba(0,0,0,.35)}
+
+/* Cash "Enter data": ticked rows */
+.xl-sel{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-bottom:8px;padding:8px 10px;border:1px solid var(--brand);border-radius:8px;background:var(--brand-soft);color:var(--ink);font-size:13px}
+.xl-sel.ask{border-color:var(--bad);background:var(--bad-bg)}
+.xl-grp{display:inline-flex;flex-wrap:wrap;gap:4px;align-items:center;padding:0 8px;border-left:1px solid var(--line);border-right:1px solid var(--line)}
+.xl-sel .btn.danger{color:var(--bad)}
+.xl-grid th.rn{width:62px;min-width:62px}.xl-grid th.rn.code{width:108px;min-width:108px}
+.xl-grid th.rn label{display:flex;gap:6px;align-items:center;justify-content:flex-start;height:100%;padding:0 8px;cursor:pointer;margin:0;font:inherit;color:inherit;text-transform:none;letter-spacing:0}
+.xl-grid th.rn input{width:15px;height:15px;margin:0;flex:none;cursor:pointer;accent-color:var(--brand)}
+.xl-grid thead th.rn{padding:0}
+.xl-grid tr.picked td,.xl-grid tr.picked td.ro,.xl-grid tr.picked th.rn{background:var(--brand-soft) !important}
