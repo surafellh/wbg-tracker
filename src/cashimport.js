@@ -3,7 +3,7 @@
 // the import compares them with the saved lines and records the difference. Nothing is saved until the preview is confirmed, and it can be undone.
 import { parseDaily, planAll, shortBank, matchBank, XFER } from "./cashimportcalc.js";
 import { num, sum, MONTHS, addDays, weekStart } from "./cashcalc.js";
-import { compareBalances, amountFor, originalOf, r2, matchTaken, weekPlan } from "./cashlines.js";
+import { compareBalances, amountFor, originalOf, r2, matchTaken, weekPlan, laterDate } from "./cashlines.js";
 
 const dLong = (iso) => { if (!iso) return "?"; const [y, m, d] = iso.split("-").map(Number); return `${d} ${MONTHS[m - 1]} ${y}`; };
 
@@ -115,7 +115,7 @@ export function createImport(h, T) {
         const src = bal.name; if (r.act === "add") { const row = { ...h.todayRow(kind), unit, ...r.r, total: r.r.amount, section: "operating", enteredOn: bal.day || c.todayIso }, res = await c.api().saveCfItem(A_, h.itemRow(row, src)); if (res && res.error) return res; nBal++; items2.set(res.id, { ...row, id: res.id, code: res.code || "" }); undo.push(() => c.api().deleteCf(A_, "cf_items", res.id)); return res; }
         const it = r.it, logged = num(base.get(it.id)), amount = amountFor(r.to, logged), open = r.to > 0.005; touched.delete(it.id);
         if (r.act === "lower" || r.act === "clear") { const k = await h.grid.keepPlan(it, bal.day); if (k && k.error) return k; }
-        const t = r.r || {}, row = { ...it, party: t.party || it.party, description: t.description || it.description, ref: t.ref || it.ref, typeCode: t.typeCode || it.typeCode, amount, total: Math.max(originalOf(it), amount), expected: t.expected || it.expected, status: open ? "open" : "settled", settledOn: open ? "" : bal.day || c.todayIso }, res = await c.api().saveCfItem(A_, h.itemRow(row, src)); if (res && res.error) return res; nBal++; items2.set(it.id, row); undo.push(() => c.api().saveCfItem(A_, h.itemRow(it, "upload undone"))); return res;
+        const t = r.r || {}, row = { ...it, party: t.party || it.party, description: t.description || it.description, ref: t.ref || it.ref, typeCode: t.typeCode || it.typeCode, amount, total: Math.max(originalOf(it), amount), expected: laterDate(t.expected, it.expected), status: open ? "open" : "settled", settledOn: open ? "" : bal.day || c.todayIso }, res = await c.api().saveCfItem(A_, h.itemRow(row, src)); if (res && res.error) return res; nBal++; items2.set(it.id, row); undo.push(() => c.api().saveCfItem(A_, h.itemRow(it, "upload undone"))); return res;
       };
       for (let i = 0; i < jobs.length; i += 6) { const rs = await Promise.all(jobs.slice(i, i + 6).map(one)), e = rs.find((x) => x && x.error); if (e) return e; }
       for (const [id, day] of touched) { const before = S.items.find((q) => q.id === id), e = await h.setOpen(id, num(base.get(id)), day); if (e && e.error) return e; if (e && before) undo.push(() => c.api().saveCfItem(A_, h.itemRow(before, "upload undone"))); }

@@ -7,6 +7,7 @@ import { createTop } from "./cashtop.js";
 import { createEnter } from "./cashenter.js";
 import { createGrid } from "./cashgrid.js";
 import { createImport } from "./cashimport.js";
+import { createAsk } from "./cashask.js";
 import { FIN_UNITS_FALLBACK, num, sum } from "./cashcalc.js";
 
 const SHORT = { "wagwago-electric": "Wagwago Trading", trucksload: "TrucksLoad", geez: "Geez", "niyat-consultancy": "Niyat", "wanza-logistics": "Wanza" };
@@ -15,7 +16,7 @@ const TABS = [["top", "This week"], ["enter", "Enter data"]];
 
 export function createCash(c) {
   const { state, esc } = c;
-  const S = (state.cf = { items: [], itemsAll: [], logAll: [], log: [], bank: [], types: [], settings: {}, loaded: 0, view: "top", scope: "all", week: [], undo: null, uu: null, busy: false, m: null });
+  const S = (state.cf = { items: [], itemsAll: [], logAll: [], log: [], bank: [], types: [], settings: {}, loaded: 0, view: "top", scope: "all", week: [], notes: null, undo: null, uu: null, busy: false, m: null });
   const A = () => c.auth() || {};
   const canSee = () => cashView({ ...A(), roleRaw: A().raw });
   const canWrite = (unit) => cashWrite({ ...A(), roleRaw: A().raw }, unit);
@@ -35,7 +36,7 @@ export function createCash(c) {
   function subscribe() {
     if (!c.db() || subs.length || !canSee()) return;
     const on = (col, key, order, fn) => c.db().collection(col).orderBy(order).limit(10000).onSnapshot((snap) => { const arr = fn ? fn(snap) : snap.docs.map((d) => ({ id: d.id, ...d.data() })); if (key === "items" || key === "log") { S[key + "All"] = arr; S[key] = arr.filter((x) => !x.deletedAt); } else S[key] = arr; S.loaded++; if (state.tab === "cashflow" && !S.m && !S.busy && !(GR && GR.editing())) c.render(); }, () => { S.loaded++; });
-    subs = [on("cftypes", "types", "sort"), on("cfitems", "items", "createdAt"), on("cfbank", "bank", "day"), on("cflog", "log", "day"), on("cfweek", "week", "week"),
+    subs = [on("cftypes", "types", "sort"), on("cfitems", "items", "createdAt"), on("cfbank", "bank", "day"), on("cflog", "log", "day"), on("cfweek", "week", "week"), on("cfnotes", "notes", "createdAt"),
       on("cfsettings", "settings", "updatedAt", (snap) => Object.fromEntries(snap.docs.map((d) => [d.id, d.data().value])))];
   }
   // Run one or more saves under a lock. fn returns the last api result; the first error stops everything and is shown.
@@ -88,7 +89,7 @@ export function createCash(c) {
   }
   function drawModal() {
     const root = ensureRoot(), m = S.m; if (!m) { root.innerHTML = ""; return; }
-    const body = { result: resultView, trace: GR.traceView }[m.type](m);
+    const body = { result: resultView, trace: GR.traceView, ask: ASK.view }[m.type](m);
     root.innerHTML = `<div class="overlay"><div class="modal wide xmodal" role="dialog" aria-modal="true">${body}</div></div>`;
   }
   const closeModal = () => { S.m = null; drawModal(); c.render(); };
@@ -102,6 +103,8 @@ export function createCash(c) {
     if (x && x.startsWith("top-")) { TOP.onAction(el); return; }
     if (x && x.startsWith("g-")) { await GR.onAction(el); return; }
     if (x && x.startsWith("t-imp")) { await I.onAction(el); return; }
+    if (x && x.startsWith("ask")) { await ASK.onAction(el); return; }
+    if (x === "fix") { const d = el.dataset; S.view = "enter"; GR.goTo({ tab: d.t, unit: d.unit, day: d.day, row: d.row ? JSON.parse(d.row) : null }); return; }
     if (x === "view") { S.view = el.dataset.v; c.render(); }
     else if (x === "close") closeModal();
     else if (x === "undo") { const u = S.undo; S.undo = null; if (u) await restoreEntry(u.table, u.id); else c.render(); }
@@ -126,11 +129,14 @@ export function createCash(c) {
     if (t.dataset && t.dataset.cfc) onControl(t);
   });
   main.addEventListener("input", (e) => { if (e.target.dataset && e.target.dataset.g) GR.onInput(e.target); });
+  main.addEventListener("focusin", (e) => { if (e.target.dataset && e.target.dataset.g) GR.onFocus(e.target); });
+  main.addEventListener("focusout", (e) => { if (e.target.dataset && e.target.dataset.g) GR.onBlur(); });
   main.addEventListener("paste", (e) => { if (e.target.dataset && e.target.dataset.g) GR.onPaste(e); });
   main.addEventListener("keydown", (e) => { if (e.target.dataset && e.target.dataset.g) GR.onKey(e); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && S.m) closeModal(); });
 
   const hh = { S, c, esc, A, plain, money, scopeUnits, writableUnits, allUnits, canWrite, realBank, knownBanks, lastBank, ushort, uname, itemRow, logRow, todayRow, run, drawModal, closeModal, fx, setOpen, typesEff };
+  const ASK = createAsk(hh); hh.ask = ASK;
   const GR = createGrid(hh);
   hh.grid = GR;
   const T = { imp: null }, I = createImport(hh, T);
