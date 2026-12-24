@@ -24,7 +24,7 @@ export function createTop(h) {
   function planLines(ws) {
     const ord = byOrder(S.order);
     const we = addDays(ws, 6), td = today();
-    return weekPlan({ items: items(), log: S.log, week: S.week }, ws, td).map((p) => {
+    return weekPlan({ items: items(), log: S.log, week: S.week, groups: S.groups }, ws, td).map((p) => {
       const days = Math.round((Date.parse(td + "T00:00:00Z") - Date.parse(p.date + "T00:00:00Z")) / 864e5), later = p.date > we;
       const urg = p.left < 0.5 ? { rank: 3, cls: "u3", text: "Done" } : we < td ? { rank: 0, cls: "u0", text: "Not " + (p.it.kind === "in" ? "collected" : "paid") } : p.date < td ? { rank: 0, cls: "u0", text: `Overdue ${days} day${days === 1 ? "" : "s"}` } : p.date === td ? { rank: 1, cls: "u1", text: "Due today" } : { rank: 2, cls: "u2", text: "Due " + (later ? dMini(p.date) : DAYN[(new Date(p.date + "T00:00:00Z").getUTCDay() + 6) % 7]) };
       return { ...p, urg };
@@ -48,6 +48,12 @@ export function createTop(h) {
   const stat = (k, v, sub) => `<div class="cf-stat"><div class="k">${esc(k)}</div><div class="v num">${v}</div>${sub ? `<div class="small muted">${sub}</div>` : ""}</div>`;
 
   const ordered = () => (S.order && S.order.length ? "Most important first, in the order finance set" : "High priority first, then by due date");
+  // Receivables of this week that are in group A: said in one line, so the lower total is explained.
+  function leftOut(ws) {
+    const a = new Set((S.groups || []).filter((g) => g.grp === "A").map((g) => g.itemId)); if (!a.size) return "";
+    const rs = weekPlan({ items: items().filter((i) => a.has(i.id)), log: S.log, week: S.week }, ws, today()).filter((r) => r.left > 0.5); if (!rs.length || addDays(ws, 6) < today()) return "";
+    return `<p class="small muted" style="margin:-6px 0 14px">Not counted above: ${rs.length} line${rs.length > 1 ? "s" : ""} marked Not collectable, ${mny(sum(rs, (r) => r.left), false)}.</p>`;
+  }
   // Payments and money expected: one clear table each, most urgent first.
   function planBlock(ws, rows, short) {
     const cut = short ? 5 : 15;
@@ -58,7 +64,7 @@ export function createTop(h) {
         ${rs.length ? `<div class="scroll"><table class="cf-table"><thead><tr><th>Urgency</th><th>Who</th><th>Due</th><th class="num">Planned</th><th class="num">${lbl}</th><th class="num">Left</th><th></th></tr></thead><tbody>${body}<tr class="tot"><td colspan="3"><b>Total</b></td><td class="num"><b>${mny(sum(rs, (r) => r.planned), false)}</b></td><td class="num"><b>${mny(sum(rs, (r) => r.done), false)}</b></td><td class="num"><b>${mny(lf, false)}</b></td><td></td></tr></tbody></table></div>
         ${rs.length > cut ? `<div class="pad"><button class="btn small ghost" data-cf="${short ? "top-tab" : "top-all"}" data-d="${short ? "plan" : kind}">${open ? "Show the first " + cut : "Show all " + rs.length}</button></div>` : ""}` : ""}</div>`;
     };
-    return part("out", "Payments due this week", `${ordered()}. What is not paid moves to next week.`, "Paid") + part("in", "Money expected this week", ordered(), "Received");
+    return part("out", "Payments due this week", `${ordered()}. What is not paid moves to next week.`, "Paid") + part("in", "Money expected this week", ordered(), "Received") + leftOut(ws);
   }
 
   // closing balance of the last 30 days, drawn as a plain line

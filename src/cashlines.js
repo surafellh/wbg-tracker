@@ -16,7 +16,9 @@ export const byOrder = (order) => { const m = order instanceof Map ? order : new
 
 // The lines of one week. A line belongs to the week of its due date; unpaid lines of earlier weeks roll into the current week.
 // A saved plan figure (cf_week_lines) wins over the due date: it can plan part of a line, add a line early, or leave one out (0).
-export function weekPlan({ items, log, week }, ws, today) {
+// Receivables in group A (Not collectable) are not expected: only what was really received shows. A finished week keeps the plan it was saved with.
+export function weekPlan({ items, log, week, groups }, ws, today) {
+  const lost = new Set((groups || []).filter((g) => g.grp === "A").map((g) => g.itemId));
   const we = addDays(ws, 6), cur = ws === weekStart(today), out = [], saved = new Map((week || []).filter((w) => w.week === ws && w.itemId).map((w) => [w.itemId, w]));
   const by = new Map(); for (const l of log) if (l.itemId) (by.get(l.itemId) || by.set(l.itemId, []).get(l.itemId)).push(l);
   for (const it of items) {
@@ -24,12 +26,13 @@ export function weekPlan({ items, log, week }, ws, today) {
     const wl = saved.get(it.id), open = !it.status || it.status === "open", date = dateOf(it, open ? today : it.enteredOn || today), start = Math.max(0, r2(num(it.amount) - before));
     const inWeek = date >= ws && date <= we, rolled = cur && !inWeek && date < ws && open && start > 0.5;
     if (wl ? !(num(wl.planned) > 0.5 || paid > 0.5) : !(inWeek || rolled || paid > 0.5)) continue;
-    const planned = wl ? Math.max(num(wl.planned), 0) || paid : inWeek || rolled ? Math.max(start, paid) : paid;
+    const skip = lost.has(it.id) && !(wl && we < today); if (skip && paid < 0.5) continue;
+    const planned = skip ? paid : wl ? Math.max(num(wl.planned), 0) || paid : inWeek || rolled ? Math.max(start, paid) : paid;
     if (planned < 0.5 && paid < 0.5) continue;
     const closedBy = !open && (it.settledOn || "0000") <= we, remaining = open ? Math.max(0, r2(num(it.amount) - sum(lg, (l) => l.amount))) : 0;
     let left = Math.max(0, r2(planned - paid)); if (closedBy) left = 0; else if (we >= today) left = Math.min(left, remaining);
     const done = Math.max(paid, r2(planned - left));
-    out.push({ it, date, planned, paid, done, byBalance: r2(done - paid), left, remaining, rolled, saved: !!wl });
+    out.push({ it, date, planned, paid, done, byBalance: r2(done - paid), left, remaining, rolled, saved: !!wl, skip });
   }
   return out;
 }

@@ -108,7 +108,7 @@ export function createImport(h, T) {
       }
       // the remaining balances: the amount off a line is worked out against what was recorded, this upload included
       // first upload of a new week: keep last week's list as it stood, so its plan can still be read later
-      if (bal && bal.day && !bal.stale && !log0.concat(S.bank).some((x) => x.unit === unit && x.day >= weekStart(bal.day) && x.day < bal.day)) { const pw = addDays(weekStart(bal.day), -7), lines = weekPlan({ items: items0.filter((i) => (i.enteredOn || "") <= addDays(pw, 6)), log: log0, week: S.week }, pw, addDays(pw, 6)).filter((x) => !x.saved);
+      if (bal && bal.day && !bal.stale && !log0.concat(S.bank).some((x) => x.unit === unit && x.day >= weekStart(bal.day) && x.day < bal.day)) { const pw = addDays(weekStart(bal.day), -7), lines = weekPlan({ items: items0.filter((i) => (i.enteredOn || "") <= addDays(pw, 6)), log: log0, week: S.week, groups: S.groups }, pw, addDays(pw, 6)).filter((x) => !x.saved);
         for (let i = 0; i < lines.length; i += 6) { const rs = await Promise.all(lines.slice(i, i + 6).map((x) => h.grid.saveWeek(x.it, pw, x.planned))), e = rs.find((x) => x && x.error); if (e) return e; } }
       const jobs = []; if (bal) for (const k of ["ar", "ap"]) if (bal[k] && bal[k].on) for (const r of bal[k].rows) if (r.act !== "same" || touched.has(r.it.id)) jobs.push({ r, kind: k === "ar" ? "in" : "out" });
       const one = async ({ r, kind }) => {
