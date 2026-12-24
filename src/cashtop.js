@@ -2,7 +2,7 @@
 // Summary = bank balance, payments due, money expected, and the week day by day. The other tabs show each sheet as a report (cashreport.js).
 import { num, sum, etb, addDays, weekStart, bankAt, dateOf, countsIn, MONTHS, DAYN } from "./cashcalc.js";
 import { weekPlan } from "./cashlines.js";
-import { createReport, dayFig as figOf, isXfer } from "./cashreport.js";
+import { createReport, dayFig as figOf, isXfer, gapByBank } from "./cashreport.js";
 
 const dMini = (iso) => { if (!iso) return ""; const [, m, d] = String(iso).slice(0, 10).split("-").map(Number); return `${d} ${MONTHS[m - 1]}`; };
 const dFull = (iso) => { if (!iso) return ""; const [y, m, d] = String(iso).slice(0, 10).split("-").map(Number); return `${d} ${MONTHS[m - 1]} ${y}`; };
@@ -27,7 +27,7 @@ export function createTop(h) {
       const days = Math.round((Date.parse(td + "T00:00:00Z") - Date.parse(p.date + "T00:00:00Z")) / 864e5), later = p.date > we;
       const urg = p.left < 0.5 ? { rank: 3, cls: "u3", text: "Done" } : we < td ? { rank: 0, cls: "u0", text: "Not " + (p.it.kind === "in" ? "collected" : "paid") } : p.date < td ? { rank: 0, cls: "u0", text: `Overdue ${days} day${days === 1 ? "" : "s"}` } : p.date === td ? { rank: 1, cls: "u1", text: "Due today" } : { rank: 2, cls: "u2", text: "Due " + (later ? dMini(p.date) : DAYN[(new Date(p.date + "T00:00:00Z").getUTCDay() + 6) % 7]) };
       return { ...p, urg };
-    }).sort((a, b) => (a.urg.rank - b.urg.rank) || a.date.localeCompare(b.date) || ((PRI[a.it.priority] ?? 1) - (PRI[b.it.priority] ?? 1)) || b.planned - a.planned);
+    }).sort((a, b) => ((a.urg.rank === 3) - (b.urg.rank === 3)) || ((PRI[a.it.priority] ?? 1) - (PRI[b.it.priority] ?? 1)) || a.date.localeCompare(b.date) || b.planned - a.planned);
   }
 
   const dayFig = (day) => figOf({ log: S.log, bank: S.bank, fx: h.fx() }, day, h.scopeUnits());
@@ -56,7 +56,7 @@ export function createTop(h) {
         ${rs.length ? `<div class="scroll"><table class="cf-table"><thead><tr><th>Urgency</th><th>Who</th><th>Due</th><th class="num">Planned</th><th class="num">${lbl}</th><th class="num">Left</th><th></th></tr></thead><tbody>${body}<tr class="tot"><td colspan="3"><b>Total</b></td><td class="num"><b>${mny(sum(rs, (r) => r.planned), false)}</b></td><td class="num"><b>${mny(sum(rs, (r) => r.done), false)}</b></td><td class="num"><b>${mny(lf, false)}</b></td><td></td></tr></tbody></table></div>
         ${rs.length > cut ? `<div class="pad"><button class="btn small ghost" data-cf="${short ? "top-tab" : "top-all"}" data-d="${short ? "plan" : kind}">${open ? "Show the first " + cut : "Show all " + rs.length}</button></div>` : ""}` : ""}</div>`;
     };
-    return part("out", "Payments due this week", "Most urgent first", "Paid") + part("in", "Money expected this week", "Most urgent first", "Received");
+    return part("out", "Payments due this week", "High priority first, then by due date. What is not paid moves to next week.", "Paid") + part("in", "Money expected this week", "High priority first, then by due date", "Received");
   }
 
   // closing balance of the last 30 days, drawn as a plain line
@@ -82,9 +82,17 @@ export function createTop(h) {
     if (k === "item") {
       const it = S.items.find((q) => q.id === a); if (!it) return "";
       const lg = logOf(it).sort((x, y) => x.day.localeCompare(y.day));
-      return `<div class="panel cf-drill" style="margin-bottom:14px"><div class="panel-head"><h2>${esc(it.code || "Line")} · ${esc(it.party || it.description || "")}</h2><span class="small muted">${it.kind === "in" ? "Collection" : "Payment"} · ${esc(it.priority || "Normal")} priority</span><button class="lnk" type="button" data-cf="trace" data-id="${esc(it.id)}" data-t="item">Full history</button>${close}</div>
+      return `<div class="panel cf-drill" style="margin-bottom:14px"><div class="panel-head"><h2>${esc(it.code || "Line")} · ${esc(it.party || it.description || "")}</h2><span class="small muted">${it.kind === "in" ? "Collection" : "Payment"} · ${esc(it.priority || "Normal")} priority</span><button class="lnk" type="button" data-cf="trace" data-id="${esc(it.id)}" data-t="item">Full history</button>${h.ask.button({ unit: it.unit, topic: "item|" + it.id, title: `${it.code || "Line"} · ${it.party || it.description || ""}` })}${close}</div>
         <div class="cf-note">Planned <b>${esc(h.plain(etb(it, h.fx())))}</b> · due ${esc(dFull(dateFor(it)))} · ${esc(it.status || "open")}${it.settledOn ? " on " + esc(dFull(it.settledOn)) : ""}<br>Entered ${who(it) || "–"}${it.ref ? " · ref " + esc(it.ref) : ""}${it.note ? " · " + esc(it.note) : ""}</div>
         <div class="scroll"><table class="cf-table">${head}<tbody>${entryRows(lg) || '<tr><td colspan="7" class="muted" style="padding:14px">Nothing paid or collected against this line yet.</td></tr>'}</tbody></table></div></div>`;
+    }
+    if (k === "gap") {
+      const L = { log: S.log, bank: S.bank, fx: h.fx() }, gs = h.scopeUnits().map((u) => gapByBank(L, a, u)).filter((g) => g && (g.rows.length || Math.abs(g.rest) >= 1));
+      return gs.map((g) => { const w = h.canWrite(g.unit), span = g.prev === addDays(a, -1) ? "" : ` There is no bank report between ${dMini(g.prev)} and ${dMini(a)}, so the entries of those days are missing too.`;
+        return `<div class="panel cf-drill" style="margin-bottom:14px"><div class="panel-head"><h2>Not explained, ${esc(dFull(a))}: ${mny(g.total)}</h2><span class="small muted">${esc(h.ushort(g.unit))}</span>${close}</div><div class="cf-note">These balances moved by more or less than the payments and collections listed.${esc(span)}</div>
+        <div class="scroll"><table class="cf-table"><thead><tr><th>Bank</th><th class="num">Balance ${esc(dMini(g.prev))}</th><th class="num">Balance ${esc(dMini(a))}</th><th class="num">Listed in</th><th class="num">Listed out</th><th class="num">Not explained</th><th></th></tr></thead><tbody>${g.rows.map((r) => {
+          const n = h.plain(Math.abs(r.gap)), q = r.gap < 0 ? `${r.bank} went from ${h.plain(r.before)} on ${dMini(g.prev)} to ${h.plain(r.after)} on ${dMini(a)}. ${r.in || r.out ? `The entries listed do not explain ${n} of it.` : "No entry is listed for it."} Where did the ${n} go?` : `${r.bank} has ${n} more on ${dMini(a)} than the entries listed. Where did it come from?`;
+          return `<tr><td><b>${esc(r.bank)}</b></td><td class="num">${mny(r.before, false)}</td><td class="num">${mny(r.after, false)}</td><td class="num">${mny(r.in)}</td><td class="num">${mny(r.out)}</td><td class="num"><b>${mny(r.gap)}</b></td><td class="ask-a">${h.ask.button({ unit: g.unit, topic: `gap|${a}|${r.bank}`, title: `${r.bank}, ${dFull(a)}: ${n} not explained`, day: a, q })}${w ? ` <button type="button" class="btn small" data-cf="fix" data-t="${r.gap < 0 ? "pay" : "col"}" data-unit="${esc(g.unit)}" data-day="${esc(a)}" data-row="${esc(JSON.stringify({ bank: r.bank, amount: Math.abs(r.gap) }))}">Add the missing ${r.gap < 0 ? "payment" : "collection"}</button> <button type="button" class="btn small" data-cf="fix" data-t="bank" data-unit="${esc(g.unit)}" data-day="${esc(a)}">Correct the balance</button>` : ""}</td></tr>`; }).join("")}${Math.abs(g.rest) >= 1 ? `<tr><td class="muted">Other differences</td><td colspan="4"></td><td class="num">${mny(g.rest)}</td><td></td></tr>` : ""}</tbody></table></div></div>`; }).join("") || "";
     }
     if (k === "bank") {
       const bd = bankDay(a);
@@ -111,7 +119,7 @@ export function createTop(h) {
     const head = `<div class="cf-stats">${stat("Bank balance", mny(b.closing, false), b.last ? (b.last === today() ? "Today" : `Last reported ${esc(dMini(b.last))}`) : "Not reported yet")}${stat("Payments still due", mny(sum(outs, (r) => r.left), false), `${outs.filter((r) => r.left > 0.5).length} of ${outs.length} lines`)}${stat("Money still expected", mny(sum(ins, (r) => r.left), false), `${ins.filter((r) => r.left > 0.5).length} of ${ins.length} lines`)}</div>`;
     const t = T.tab, d = drillBlock(), body = t === "plan" ? d + planBlock(ws, rows) : t === "col" ? R.entries(ws, "in") : t === "pay" ? R.entries(ws, "out") : t === "bank" ? R.banks(ws) + d + `<div class="panel rp-p">${trend()}</div>` : t === "ar" ? R.open(ws, "in", items()) : t === "ap" ? R.open(ws, "out", items())
       : R.flow(ws) + d + planBlock(ws, rows, true);
-    return `${nav}${head}${R.tabs()}${body}`;
+    return `${nav}${head}${h.ask.panel()}${R.tabs()}${body}`;
   }
 
   function onAction(el) {

@@ -102,6 +102,8 @@ export function trace(hist, kind) {
 export const norm = (s) => String(s == null ? "" : s).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const lev = (a, b) => { let p = Array.from({ length: b.length + 1 }, (_, j) => j); for (let i = 1; i <= a.length; i++) { const q = [i]; for (let j = 1; j <= b.length; j++) q[j] = Math.min(p[j] + 1, q[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = q; } return p[b.length]; };
 const alike = (x, y) => { const a = norm(x), b = norm(y); return !!a && (a === b || (Math.min(a.length, b.length) >= 6 && lev(a, b) <= 2)); };
+// a due date moved further in the app stays when the unit's Excel still has the old one
+export const laterDate = (file, saved) => { const s = String(saved || "").slice(0, 10); return file && file > s ? file : s; };
 const key = (r) => [r.party, r.ref, r.description, r.typeCode].map(norm).join("|");
 export function compareBalances(rows, items, log, unit, kind) {
   const by = new Map(); for (const l of log) if (l.itemId) by.set(l.itemId, num(by.get(l.itemId)) + num(l.amount));
@@ -122,7 +124,7 @@ export function compareBalances(rows, items, log, unit, kind) {
   const text = (r, it) => ["party", "description", "ref", "typeCode"].some((k) => r[k] && norm(r[k]) !== norm(it[k]));
   for (const { r, hit } of todo) {
     if (!hit) { res.push({ act: "add", r, to: r.amount }); continue; }
-    const act = same(r.amount, hit.left) ? ((r.expected && r.expected !== String(hit.it.expected || "").slice(0, 10)) || text(r, hit.it) ? "date" : "same") : r.amount < hit.left ? "lower" : "raise";
+    const act = same(r.amount, hit.left) ? (laterDate(r.expected, hit.it.expected) !== String(hit.it.expected || "").slice(0, 10) || text(r, hit.it) ? "date" : "same") : r.amount < hit.left ? "lower" : "raise";
     res.push({ act, r, it: hit.it, from: hit.left, to: r.amount });
   }
   for (const p of pool) if (!p.used) res.push({ act: "clear", it: p.it, from: p.left, to: 0 });
@@ -131,7 +133,7 @@ export function compareBalances(rows, items, log, unit, kind) {
 
 // Find the columns by their headings, so another unit's layout works too.
 export function readBalances(grid, toIso) {
-  const H = { party: /counterparty|customer|vendor|beneficiary|supplier|payee|creditor|debtor|^name/i, due: /due date|expected.*date|collection date|payment date|^date/i, desc: /description|remark/i, cat: /category|obligation|^type/i, ref: /invoice|\bref\b|reference|lc ref/i, tier: /urgency|tier/i, pri: /priority/i };
+  const H = { party: /counterparty|customer|vendor|beneficiary|supplier|payee|creditor|debtor|^name/i, due: /due date|expected.*date|collection date|payment date|^date/i, desc: /description|remark/i, cat: /category|obligation|^type/i, ref: /invoice|\bref\b|reference|lc ref/i, tier: /urgency|tier/i, pri: /priority/i, real: /realization/i, net: /expected cash/i };
   const AMT = [/remaining/i, /balance/i, /gross/i, /payable amount|receivable amount/i, /^amount/i, /amount/i];
   for (let i = 0; i < Math.min(grid.length, 15); i++) {
     const h = grid[i].map((x) => String(x ?? "").replace(/\s+/g, " ").trim()), col = {}, used = new Set(); let amt = -1;
@@ -140,9 +142,11 @@ export function readBalances(grid, toIso) {
     if (amt < 0 || col.party < 0 || h.filter(Boolean).length < 3) continue;
     const g = (r, k) => (col[k] >= 0 ? String(r[col[k]] ?? "").replace(/\s+/g, " ").trim() : ""), rows = [], bad = [];
     for (let j = i + 1; j < grid.length; j++) {
-      const r = grid[j], party = g(r, "party"), v = r[amt], a = typeof v === "number" ? v : Number(String(v ?? "").replace(/[\s,]/g, "") || NaN); if (!party || /^(sub ?|grand ?)?total/i.test(party)) continue;
+      const r = grid[j], party = g(r, "party"), v = r[amt]; let a = typeof v === "number" ? v : Number(String(v ?? "").replace(/[\s,]/g, "") || NaN); if (!party || /^(sub ?|grand ?)?total/i.test(party)) continue;
       if (!Number.isFinite(a)) { if (String(v ?? "").trim() || g(r, "desc")) bad.push(`row ${j + 1} (${party}) has no amount`); continue; }
       if (a <= 0.005) continue;   // nothing left: the line counts as removed
+      // some units leave the gross amount and take what was collected off in "Expected cash in" (= gross x realization - collected)
+      if (col.net >= 0 && typeof r[col.net] === "number") { const rate = col.real >= 0 && typeof r[col.real] === "number" ? r[col.real] : 1, off = r2(a * rate - r[col.net]); if (off > 0.5) { a = r2(a - off); if (a <= 0.005) continue; } }
       const t = parseInt(g(r, "tier"), 10), p = g(r, "pri");
       rows.push({ party, description: g(r, "desc"), ref: g(r, "ref"), typeCode: /^\d{4}-\d{2}-\d{2}|^\d+(\.\d+)?$/.test(g(r, "cat")) ? "" : g(r, "cat"),   // a date or number typed by mistake is not a category
          amount: r2(a), expected: col.due >= 0 ? toIso(r[col.due]) : "", priority: t === 1 || (!t && /high|urgent|mandatory/i.test(p)) ? "High" : t === 3 || /low/i.test(p) ? "Low" : "Normal", line: j + 1 });

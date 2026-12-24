@@ -33,6 +33,17 @@ export function weekFlow(src, ws, units, today) {
   return { days: list, in: tIn, out: tOut, opening, closing, gap: opening === null || closing === null ? 0 : Math.round((closing - opening - tIn + tOut) * 100) / 100 };
 }
 
+// The part of a day the listed cash does not explain, bank by bank: how the balance moved against what is listed for that bank.
+export function gapByBank(src, day, unit) {
+  const mine = src.bank.filter((b) => b.unit === unit), now = bankAt(mine, unit, day), was = bankAt(mine, unit, addDays(day, -1)); if (!now.has || now.day !== day || !was.has) return null;
+  const last = (d) => { const m = new Map(); for (const b of mine) if (b.day <= d && b.bank !== "All banks" && (!m.has(norm(b.bank)) || m.get(norm(b.bank)).day < b.day)) m.set(norm(b.bank), b); return m; }, A = last(was.day), B = last(day), from = addDays(was.day, 1), rows = new Map(), row = (k, name) => rows.get(k) || rows.set(k, { bank: name, before: 0, after: 0, in: 0, out: 0 }).get(k);
+  for (const [k, b] of A) row(k, b.bank).before = num(b.closing); for (const [k, b] of B) row(k, b.bank).after = num(b.closing);
+  for (const l of src.log) if (l.unit === unit && l.day >= from && l.day <= day) row(norm(l.bank), l.bank || "No bank written")[l.kind] += etb(l, src.fx);
+  let x = 0; for (let q = from; q <= day; q = addDays(q, 1)) { const f = dayFig(src, q, [unit]); for (const b of mine) if (b.day === q) { const r = row(norm(b.bank), b.bank), li = sum(f.entries.filter((l) => l.kind === "in" && norm(l.bank) === norm(b.bank)), (l) => etb(l, src.fx)), lo = sum(f.entries.filter((l) => l.kind === "out" && norm(l.bank) === norm(b.bank)), (l) => etb(l, src.fx)); if (f.xIn) r.in += Math.max(0, num(b.inflow) - li); if (f.xOut) r.out += Math.max(0, num(b.outflow) - lo); } x += f.in - f.out; }
+  const list = [...rows.values()].map((r) => ({ ...r, gap: Math.round((r.after - r.before - r.in + r.out) * 100) / 100 })).filter((r) => Math.abs(r.gap) >= 1).sort((a, b) => Math.abs(b.gap) - Math.abs(a.gap)), total = Math.round((now.total - was.total - x) * 100) / 100;
+  return { unit, day, prev: was.day, from, rows: list, total, rest: Math.round((total - sum(list, (r) => r.gap)) * 100) / 100 };
+}
+
 // Who paid us (or was paid), one row per name with an amount under each day, largest first.
 export function byName(src, ws, units, kind, today) {
   const days = weekDays(ws), by = new Map(), blank = () => days.map(() => 0), own = blank(), extra = blank();
@@ -96,7 +107,7 @@ export function createReport(h, T, dateFor) {
       return top.map((r) => line(r.name ? esc(r.name) : '<span class="rp-warn">No name given</span>', r.days, r.total)).join("") + (rest.length ? line(btn(`${rest.length} others`, "top-tab", kind === "in" ? "col" : "pay", "Open the full list"), add, t) : "") + (x ? line('<span class="rp-warn">In the bank, not listed</span>', b.extra, x) : "");
     };
     const close = `<tr class="big"><td>Bank balance, end of day</td>${D.map((x) => `<td class="n${cls(x.day)}">${x.future ? "" : x.reported ? btn(mny(x.closing, false), "top-drill", "bank|" + x.day, "Show each bank") : `<span class="${x.day === today() ? "muted" : "rp-warn"} small">${x.day === today() ? "Not in yet" : "No report"}</span>`}</td>`).join("")}<td class="n t">${w.closing === null ? "–" : mny(w.closing, false)}</td></tr>`;
-    const gap = D.some((x) => !x.future && Math.abs(x.gap) >= 1000) || Math.abs(w.gap) >= 1000 ? `<tr class="gap"><td title="The bank balance moved by this much more than the listed cash explains: a transfer that did not arrive, a day without a file, or an entry that is not listed.">Not explained</td>${D.map((x) => `<td class="n${cls(x.day)}">${x.future ? "" : Math.abs(x.gap) >= 1 ? mny(x.gap) : '<span class="muted">–</span>'}</td>`).join("")}<td class="n t">${mny(w.gap)}</td></tr>` : "";
+    const gap = D.some((x) => !x.future && Math.abs(x.gap) >= 1000) || Math.abs(w.gap) >= 1000 ? `<tr class="gap"><td title="The bank balance moved by this much more than the listed cash explains: a transfer that did not arrive, a day without a file, or an entry that is not listed.">Not explained<div class="small muted">Click an amount for the details</div></td>${D.map((x) => `<td class="n${cls(x.day)}">${x.future ? "" : Math.abs(x.gap) >= 1 ? btn(mny(x.gap), "top-drill", "gap|" + x.day, "See which bank, ask finance, or correct it") : '<span class="muted">–</span>'}</td>`).join("")}<td class="n t">${mny(w.gap)}</td></tr>` : "";
     return panel("Daily cash movement", "Starting balance + cash in − cash out = end balance. Moves between our own banks are left out.", table(`<th>ETB</th>${heads(ws)}<th class="n t">Week</th>`,
       row("Starting balance", (x) => x.opening, w.opening, "") + row("Cash in", (x) => x.in, w.in, "in", "in") + names("in") + row("Cash out", (x) => x.out, w.out, "out", "out") + names("out") + gap + close));
   }

@@ -1429,3 +1429,14 @@ td.c-acc{min-width:150px}td.c-acc select,td.c-acc input{width:100%;margin-bottom
 .rp th.d,.rp:not(.list) th.t{width:9%;min-width:92px}
 .cf .cf-table th.num{font-family:inherit}
 .cf .cf-table td:nth-child(3){white-space:nowrap}
+
+/* Cash: calendar of a date cell, questions */
+.xl-cal{position:fixed;z-index:1200;width:300px;max-width:calc(100vw - 16px);padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink);box-shadow:0 12px 32px rgba(0,0,0,.35);font-size:13px}
+.xl-cal .wk-cal-d{color:var(--ink)}.xl-cal .wk-cal-d:disabled{opacity:.3;cursor:default}
+.xl-mv{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.xl-mv>span{grid-column:1/-1}.xl-mv .btn{display:flex;flex-direction:column;align-items:center;padding:6px 2px;white-space:nowrap}.xl-mv small{font-weight:400;color:var(--muted)}
+.xl-grid td.ro.neg{color:var(--bad)}
+.ask-p{margin-bottom:14px}.ask-t{padding:12px 16px;border-top:1px solid var(--line)}.ask-h{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px}
+.ask-m{margin:6px 0;padding:8px 10px;border-radius:8px;background:var(--surface-2);color:var(--ink);white-space:pre-line}.ask-m.reply{border-left:3px solid var(--good)}
+.ask-b{padding:14px 16px}.ask-b textarea{width:100%;box-sizing:border-box;font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:10px}
+.ask-a{white-space:nowrap}.btn.ask-open{border-color:var(--brand)}
