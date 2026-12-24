@@ -175,8 +175,9 @@ export function createGrid(h) {
     const b = (act, label, v, cls) => `<button type="button" class="btn small${cls ? " " + cls : ""}" data-cf="${act}" data-v="${v || ""}">${label}</button>`, line = isLine(tab), closed = line && G.closed, saved = rs.filter((r) => r.src), what = `${n} ${line || tab === "plan" ? "line" : "row"}${n > 1 ? "s" : ""}`, off = b("g-unsel", "Cancel", "", "ghost");
     if (G.ask === "del") { const k = line || tab === "plan" ? sum(saved, (r) => linked(r.src)) : 0; return `<div class="xl-sel ask" role="alertdialog"><b>Delete ${what} because ${n > 1 ? "they are" : "it is"} not correct?</b>${k ? `<span class="small">${k} daily entr${k > 1 ? "ies stay" : "y stays"} in the daily sheets.</span>` : ""}${b("g-dodel", "Yes, delete", "", "primary")}${b("g-ask", "Keep", "", "ghost")}</div>`; }
     const one = n === 1 && saved.length && (line || tab === "plan") && saved[0].src.status === "open" && rem(saved[0].src) > 0.5 ? saved[0].src : null;
-    if (G.ask === "part" && one) return partForm(one);
-    return `<div class="xl-sel"><b>${what} ticked</b>${line && !closed ? b("g-paid", tab === "ar" ? "Collected in full" : "Paid in full") : ""}${one ? b("g-ask", one.kind === "in" ? "Part collected" : "Part paid", "part") : ""}
+    const lone = n === 1 && saved.length && (line || tab === "plan") ? saved[0].src : null;
+    if (G.ask === "part" && one) return partForm(one); if (G.ask === "match" && lone) return matchForm(S.items.find((i) => i.id === lone.id) || lone);
+    return `<div class="xl-sel"><b>${what} ticked</b>${line && !closed ? b("g-paid", tab === "ar" ? "Collected in full" : "Paid in full") : ""}${one ? b("g-ask", one.kind === "in" ? "Part collected" : "Part paid", "part") : ""}${lone ? b("g-ask", lone.kind === "in" ? "Match with daily collection" : "Match with daily payment", "match") : ""}
       ${(line && !closed) || tab === "plan" ? `${tab === "plan" && S.order && saved.length ? `<span class="xl-grp"><span class="small muted">Move</span>${b("g-shift", "↑ Up", "up")}${b("g-shift", "↓ Down", "down")}${b("g-shift", "To the top", "top")}</span>` : ""}<span class="xl-grp"><span class="small muted">Defer</span>${[1, 2, 3, 4].map((k) => b("g-move", k === 1 ? "Next week" : k + " weeks", String(k))).join("")}</span>` : ""}
       ${tab === "plan" ? b("g-out", "Take out of this week") : ""}${n === 1 && saved.length ? `<button type="button" class="btn small" data-cf="trace" data-id="${esc(saved[0].src.id)}" data-t="${line || tab === "plan" ? "item" : "row"}">History</button>` : ""}${b("g-ask", "Delete, not correct", "del", "danger")}${off}</div>`;
   }
@@ -200,18 +201,16 @@ export function createGrid(h) {
 
   // ---------- part of a line was collected or paid ----------
   // It is a daily entry like any other (it shows in Daily collection / payment and in the cash movement) that names the line, so the amount comes off by itself.
-  const loose = (it) => { const w = norm(it.party).split(" ").filter((x) => x.length > 3), hit = (l) => norm(l.party).split(" ").some((x) => w.includes(x)); return S.log.filter((l) => l.unit === it.unit && l.kind === it.kind && !l.itemId && !isXfer(l.typeCode) && l.day >= addDays(today(), -60) && num(l.amount) <= rem(it) + 0.005 && (hit(l) || !l.party)).sort((a, b) => hit(b) - hit(a) || b.day.localeCompare(a.day)).slice(0, 15); };
   function partForm(it) {
-    const inn = it.kind === "in", ls = loose(it);
+    const inn = it.kind === "in";
     return `<div class="xl-sel xl-part" role="form" aria-label="${inn ? "Part collected" : "Part paid"}"><b>${inn ? "Part collected from" : "Part paid to"} ${esc(it.party || it.description)}</b><span class="small">${show(rem(it))} remaining</span>
       <span class="xl-pf"><label>Amount<input type="text" id="pcAmt" inputmode="decimal" autocomplete="off"></label><label>Date<input type="date" id="pcDay" value="${today()}" max="${today()}"></label><label>${inn ? "Into bank" : "From bank"}<input type="text" id="pcBank" list="gr-banks" value="${esc(h.lastBank(it.unit, it.kind))}"></label><button type="button" class="btn small primary" data-cf="g-part">Record it</button><button type="button" class="btn small ghost" data-cf="g-ask" data-v="">Back</button></span>
-      ${ls.length ? `<span class="xl-pf"><label>Or is it already in the daily sheet?<select id="pcLog"><option value="">Choose the entry</option>${ls.map((l) => `<option value="${esc(l.id)}">${esc(`${dFull(l.day)} · ${show(l.amount)} · ${l.party || "no name given"} · ${l.bank}`)}</option>`).join("")}</select></label><button type="button" class="btn small" data-cf="g-partlink">Use this entry</button></span>` : ""}</div>`;
+      <span class="small" style="flex-basis:100%">Already in the daily sheet? <button type="button" class="lnk" data-cf="g-ask" data-v="match">Match it instead</button></span></div>`;
   }
-  async function part(useOld) {
+  async function part() {
     const r = picked()[0], it = r && r.src && S.items.find((i) => i.id === r.src.id); if (!it) return; const el = (id) => document.getElementById(id), say = (m, id) => { c.toast(m); if (el(id)) el(id).focus(); }, left = rem(it);
     if (touched(G.tab, r.key)) { c.toast("Save or undo your change on this line first"); return; }
-    let row; if (useOld) { const l = S.log.find((x) => x.id === (el("pcLog") || {}).value); if (!l) return say("Choose the entry first", "pcLog"); row = { ...l, party: l.party || it.party, typeCode: l.typeCode || it.typeCode, description: /Add who paid\.?$/.test(l.description || "") ? `${it.kind === "in" ? "Collection" : "Payment"} for ${it.code}` : l.description }; }
-    else {
+    let row; {
       const a = toNum(el("pcAmt").value), d = el("pcDay").value, bank = el("pcBank").value.trim(); if (!(a > 0)) return say("Write the amount", "pcAmt"); if (a > left + 0.005) return say(`Only ${show(left)} remains on this line`, "pcAmt"); if (!isoOk(d) || d > today()) return say("Choose the date, today or before", "pcDay"); if (!bank) return say("Write the bank", "pcBank");
       const known = [...new Set(S.bank.filter((b) => b.unit === it.unit).map((b) => b.bank))].find((b) => norm(b) === norm(bank)) || bank, same = S.log.find((l) => l.unit === it.unit && l.kind === it.kind && l.day === d && Math.abs(num(l.amount) - a) < 0.005 && norm(l.bank) === norm(known));
       if (same && el("pcAmt").dataset.sure !== String(a)) { el("pcAmt").dataset.sure = String(a); c.toast(`${show(a)} on ${dFull(d)} from ${known} is already in the daily sheet${same.party ? ` (${same.party})` : ""}. Press Record again only if this is another one.`); return; }
@@ -219,6 +218,47 @@ export function createGrid(h) {
     }
     const now = r2(left - num(row.amount)); unsel();
     await h.run(async () => { const res = await c.api().saveCfLog(A(), h.logRow({ ...row, itemId: it.id, itemCode: it.code || "" })); if (res && res.error) return res; return h.setOpen(it.id, r2(loggedOf(S.log.filter((l) => l.id !== row.id), it.id) + num(row.amount)), row.day); }, `${show(row.amount)} ${it.kind === "in" ? "collected" : "paid"}, ${now > 0.005 ? show(now) + " remains" : "nothing remains"}`);
+  }
+  // ---------- match a line with entries that are already in Daily collection / Daily payment ----------
+  // `off` = the unit had already lowered the balance for this money, so what remains must not go down a second time.
+  const M = { on: new Set(), q: "", off: true };
+  const line1 = () => { const r = picked()[0]; return r && r.src ? S.items.find((i) => i.id === r.src.id) : null; };
+  const offOf = (it) => Math.max(0, it.status === "open" ? takenOf(it) : r2(originalOf(it) - loggedOf(S.log, it.id)));
+  function dailyFor(it) {
+    const w = norm(`${it.party} ${it.description}`).split(" ").filter((x) => x.length > 3), hit = (l) => norm(l.party).split(" ").filter((x) => w.includes(x)).length, goal = [rem(it), offOf(it)].filter((x) => x > 1), near = (l) => goal.some((g) => num(l.amount) >= g * 0.88 && num(l.amount) <= g * 1.005), q = norm(M.q), raw = M.q.replace(/[\s,]/g, "");
+    return S.log.filter((l) => l.unit === it.unit && l.kind === it.kind && !l.itemId && !isXfer(l.typeCode)).map((l) => ({ l, s: (near(l) ? 4 : 0) + Math.min(3, hit(l)) }))
+      .filter(({ l }) => !q || M.on.has(l.id) || norm([l.party, l.description, l.bank, dFull(l.day)].join(" ")).includes(q) || (raw && /^[\d.]+$/.test(raw) && String(l.amount).startsWith(raw))).sort((a, b) => b.s - a.s || b.l.day.localeCompare(a.l.day) || num(b.l.amount) - num(a.l.amount));
+  }
+  const entryRow = (l, box, s) => `<tr${s >= 2 ? ' class="hint"' : ""}><td>${box}</td><td>${esc(dFull(l.day))}</td><td><b>${esc(l.party || "No name given")}</b><div class="small muted">${esc(l.description || "")}</div></td><td>${esc(l.bank || "")}</td><td class="num">${show(l.amount)}</td></tr>`;
+  function matchList(it) { const ls = dailyFor(it), top = ls.slice(0, 60); return `<table class="cf-table"><tbody>${top.map(({ l, s }) => entryRow(l, `<input type="checkbox" data-cfc="grmon" data-id="${esc(l.id)}" ${M.on.has(l.id) ? "checked" : ""} aria-label="Match ${esc(show(l.amount))} of ${esc(dFull(l.day))}">`, s)).join("") || `<tr><td class="muted">${M.q ? "Nothing found." : `Every ${it.kind === "in" ? "collection" : "payment"} is already matched.`}</td></tr>`}</tbody></table>${ls.length > 60 ? `<div class="small muted">Showing 60 of ${ls.length}. Search to find the others.</div>` : ""}`; }
+  // what the chosen entries do to the line
+  function matchSum(it) { const t = r2(sum(S.log.filter((l) => M.on.has(l.id)), (l) => l.amount)), left = rem(it), already = M.off ? Math.min(offOf(it), t) : 0, less = r2(t - already); return { t, left, already, less, after: r2(left - less), over: less > left + 0.005 }; }
+  function matchFoot(it) {
+    const m = matchSum(it), inn = it.kind === "in", ask = offOf(it) > 1 && it.status === "open";
+    return `${ask ? `<span class="small">${show(offOf(it))} was already taken off this line without an entry. Is this that money?</span><label class="small"><input type="radio" name="mtOff" data-cfc="grmoff" value="1" ${M.off ? "checked" : ""}> Yes, what remains stays</label><label class="small"><input type="radio" name="mtOff" data-cfc="grmoff" value="" ${M.off ? "" : "checked"}> No, take it off now</label>` : ""}
+      <span style="flex-basis:100%"></span><b>${M.on.size ? `${M.on.size} chosen, ${show(m.t)}` : `Tick the ${inn ? "collection" : "payment"} that belongs to this line`}</b>${M.on.size ? `<span class="small${m.over ? " neg" : ""}">${m.over ? `More than the ${show(m.left) || 0} that remains` : `Remaining after: ${show(m.after) || 0}`}</span>` : ""}<button type="button" class="btn small primary" data-cf="g-mdo" ${M.on.size && !m.over ? "" : "disabled"}>Match</button><button type="button" class="btn small ghost" data-cf="g-ask" data-v="">Back</button>`;
+  }
+  function matchForm(it) {
+    const inn = it.kind === "in", mine = S.log.filter((l) => l.itemId === it.id).sort((a, b) => a.day.localeCompare(b.day));
+    return `<div class="xl-sel xl-part" role="form" aria-label="Match with the daily sheet"><b>Match ${esc(it.party || it.description)} with ${inn ? "Daily collection" : "Daily payment"}</b><span class="small">${it.status === "open" ? show(rem(it)) + " remaining" : inn ? "collected in full" : "paid in full"}</span>
+      ${mine.length ? `<div class="mt-box"><div class="small muted">Already matched</div><table class="cf-table"><tbody>${mine.map((l) => entryRow(l, `<button type="button" class="btn small" data-cf="g-munlink" data-id="${esc(l.id)}">Unmatch</button>`, 0)).join("")}</tbody></table></div>` : ""}
+      <span class="xl-pf"><label>Find a name, bank, date or amount<input type="text" id="mtFind" value="${esc(M.q)}" autocomplete="off" placeholder="The likely ones are on top"></label></span><div class="mt-box" id="mtList">${matchList(it)}</div><div class="mt-foot" id="mtFoot">${matchFoot(it)}</div></div>`;
+  }
+  const paintFoot = () => { const it = line1(), e = document.getElementById("mtFoot"); if (it && e) e.innerHTML = matchFoot(it); };
+  function matchFind(v) { M.q = v; const it = line1(), e = document.getElementById("mtList"); if (it && e) e.innerHTML = matchList(it); }
+  const closeIf = async (it, amount, logged, day) => { const full = r2(amount - logged) <= 0.005; if (full === (it.status !== "open")) return { ok: true }; return c.api().saveCfItem(A(), h.itemRow({ ...it, amount, total: Math.max(originalOf(it), amount), status: full ? "settled" : "open", settledOn: full ? day || today() : "" })); };
+  async function matchSave() {
+    const it = line1(); if (!it || !M.on.size) return; if (touched(G.tab, it.id)) { c.toast("Save or undo your change on this line first"); return; }
+    const m = matchSum(it), logs = S.log.filter((l) => M.on.has(l.id) && !l.itemId); if (m.over || !logs.length) return; const amount = r2(num(it.amount) + m.already), logged = r2(loggedOf(S.log, it.id) + m.t), last = logs.map((l) => l.day).sort().pop(); unsel(); M.on.clear();
+    await h.run(async () => {
+      if (m.already > 0.005) { const r = await c.api().saveCfItem(A(), h.itemRow({ ...it, amount, total: Math.max(originalOf(it), amount) }, MATCHED)); if (r && r.error) return r; }
+      for (const l of logs) { const r = await c.api().saveCfLog(A(), { ...h.logRow({ ...l, party: l.party || it.party, description: /Add who paid\.?$/.test(l.description || "") ? `Bank inflow, matched with ${it.code || it.party}` : l.description, typeCode: l.typeCode || it.typeCode, itemId: it.id, itemCode: it.code || "" }), src: MATCHED }); if (r && r.error) return r; }
+      return it.status === "open" ? closeIf(it, amount, logged, last) : { ok: true };
+    }, `Matched with ${it.party || it.code}: ${m.after > 0.005 ? show(m.after) + " remains" : "nothing remains"}`);
+  }
+  async function unmatch(id) {
+    const l = S.log.find((x) => x.id === id), it = l && S.items.find((i) => i.id === l.itemId); if (!it) return; const logged = r2(loggedOf(S.log, it.id) - num(l.amount)), left = r2(num(it.amount) - logged);
+    await h.run(async () => { const r = await c.api().saveCfLog(A(), h.logRow({ ...l, itemId: "", itemCode: "" })); if (r && r.error) return r; return closeIf(it, num(it.amount), logged, it.settledOn); }, `Not matched any more: ${show(left) || 0} remains`);
   }
   const paintSel = () => { const e = document.getElementById("xlSel"); if (e) e.innerHTML = selBar(); document.querySelectorAll('[data-cfc="grsel"]').forEach((x) => { x.checked = G.sel.has(x.dataset.key); x.closest("tr").classList.toggle("picked", x.checked); }); const a = document.querySelector('[data-cfc="grall"]'); if (a) { a.checked = G.keys[G.tab].length > 0 && G.keys[G.tab].every((k) => G.sel.has(k)); a.indeterminate = !a.checked && G.sel.size > 0; } };
   const unsel = () => { G.sel.clear(); G.ask = ""; };
@@ -362,7 +402,7 @@ export function createGrid(h) {
   function matchPanel(ms) {
     const sure = ms.filter((m) => m.sure), opt = (l) => `<option value="${esc(l.id)}">${esc(`${dFull(l.day)} · ${show(l.amount)} · ${l.party || l.description}`)}</option>`;
     return `<div class="xl-match"><div class="xl-bar"><b>Taken off the accounts, without a daily entry</b>${sure.length ? `<button class="btn small primary" data-cf="g-linkall">Join the ${sure.length} that fit</button>` : ""}<button class="btn small ghost" data-cf="g-match">Hide</button></div><div class="small muted">The balance went down but no payment or collection was named for it. Pick the daily entry it belongs to, or accept it as it is. What remains does not change.</div>
-      <div class="scroll"><table class="cf-table"><thead><tr><th>Line</th><th class="num">Taken off</th><th>Daily entry</th><th></th></tr></thead><tbody>${ms.map((m) => `<tr><td>${esc(m.it.party || m.it.description)}<div class="small muted">${esc([m.it.code, m.it.party && m.it.description, multi() && h.ushort(m.it.unit)].filter(Boolean).join(" · "))}</div></td><td class="num">${show(m.taken)}</td><td>${m.sure ? m.logs.map((l) => `<div>${esc(dFull(l.day))} · ${show(l.amount)} · ${esc(l.party || l.description)}</div>`).join("") + `<div class="small muted">${esc(m.why)}</div>` : m.logs.length ? `<select id="mt-${esc(m.it.id)}" aria-label="Daily entry"><option value="">Choose</option>${m.logs.map(opt).join("")}</select>` : '<span class="muted">Nothing similar in the daily sheets</span>'}</td><td>${m.logs.length ? `<button class="btn small" data-cf="g-link" data-key="${esc(m.it.id)}">Join</button> ` : ""}<button class="btn small ghost" data-cf="g-accept" data-key="${esc(m.it.id)}">Accept</button></td></tr>`).join("")}</tbody></table></div></div>`;
+      <div class="scroll"><table class="cf-table"><thead><tr><th>Line</th><th class="num">Taken off</th><th>Daily entry</th><th></th></tr></thead><tbody>${ms.map((m) => `<tr><td>${esc(m.it.party || m.it.description)}<div class="small muted">${esc([m.it.code, m.it.party && m.it.description, multi() && h.ushort(m.it.unit)].filter(Boolean).join(" · "))}</div></td><td class="num">${show(m.taken)}</td><td>${m.sure ? m.logs.map((l) => `<div>${esc(dFull(l.day))} · ${show(l.amount)} · ${esc(l.party || l.description)}</div>`).join("") + `<div class="small muted">${esc(m.why)}</div>` : m.logs.length ? `<select id="mt-${esc(m.it.id)}" aria-label="Daily entry"><option value="">Choose</option>${m.logs.map(opt).join("")}</select>` : '<span class="muted">Nothing similar in the daily sheets</span>'}</td><td>${m.logs.length ? `<button class="btn small" data-cf="g-link" data-key="${esc(m.it.id)}">Join</button> ` : ""}<button class="btn small" data-cf="g-mlook" data-key="${esc(m.it.id)}">Choose another</button> <button class="btn small ghost" data-cf="g-accept" data-key="${esc(m.it.id)}">Accept</button></td></tr>`).join("")}</tbody></table></div></div>`;
   }
   async function joinOne(key) { const m = matches().find((x) => x.it.id === key); if (!m) return; let logs = m.logs; if (!m.sure) { const e = document.getElementById("mt-" + key), l = e && m.logs.find((x) => x.id === e.value); if (!l) { c.toast("Choose the daily entry first"); return; } logs = [l]; } await h.run(() => link(m.it, logs), "Joined"); }
   async function joinAll() { const ms = matches().filter((m) => m.sure); await h.run(async () => { for (const m of ms) { const r = await link(m.it, m.logs); if (r && r.error) return r; } return { ok: true }; }, `${ms.length} joined`); }
@@ -427,7 +467,8 @@ export function createGrid(h) {
     else if (x === "g-goto") { G.day = v; c.render(); }
     else if (x === "g-back") { G.back = !!v; c.render(); }
     else if (x === "g-closed") { G.closed = !!v; c.render(); }
-    else if (x === "g-ask") { G.ask = v; paintSel(); const a = v === "part" && document.getElementById("pcAmt"); if (a) a.focus(); } else if (x === "g-part") return part(false); else if (x === "g-partlink") return part(true); else if (x === "g-unsel") { unsel(); paintSel(); } else if (x === "g-dodel") return del(); else if (x === "g-out") return takeOut(); else if (x === "g-shift") shift(v);
+    else if (x === "g-ask") { G.ask = v; M.on.clear(); M.q = ""; M.off = true; paintSel(); const a = v === "part" && document.getElementById("pcAmt"); if (a) a.focus(); } else if (x === "g-part") return part(); else if (x === "g-mdo") return matchSave(); else if (x === "g-munlink") return unmatch(el.dataset.id);
+    else if (x === "g-mlook") { const it = S.items.find((i) => i.id === el.dataset.key); if (it) { unsel(); G.tab = it.kind === "in" ? "ar" : "ap"; G.closed = it.status !== "open"; G.sel.add(it.id); G.ask = "match"; G.match = false; M.on.clear(); M.q = ""; c.render(); const e = document.getElementById("xlSel"); if (e) e.scrollIntoView({ block: "center" }); } } else if (x === "g-unsel") { unsel(); paintSel(); } else if (x === "g-dodel") return del(); else if (x === "g-out") return takeOut(); else if (x === "g-shift") shift(v);
     else if (x === "g-paid") fillPicked("left", (r) => (r.src && canChange(r) ? "" : null));
     else if (x === "g-move") { const t = G.tab, base = t === "plan" ? ws() : weekStart(today()); fillPicked("expected", (r) => (canChange(r) && !(t === "plan" && r.src && r.src.src.left < 0.5) ? inWeeks(base, toIso(val(t, r, "expected")), Number(v)) : null)); }
     else if (x === "g-who") { G.who = !G.who; c.render(); }
@@ -441,8 +482,9 @@ export function createGrid(h) {
     else if (x === "g-xl") return download();
   }
   function onControl(k, v, el) {
+    if (k === "grmon") { if (el.checked) M.on.add(el.dataset.id); else M.on.delete(el.dataset.id); paintFoot(); return; } if (k === "grmoff") { M.off = !!v; paintFoot(); return; }
     if (k === "grsel" || k === "grall") { G.ask = ""; for (const key of k === "grall" ? G.keys[G.tab] : [el.dataset.key]) if (el.checked) G.sel.add(key); else G.sel.delete(key); paintSel(); return; }
     unsel(); if (k === "grdate" && isoOk(v)) G.day = v === today() ? "" : v; else if (k === "grunit") S.scope = v; c.render(); }
   const editing = () => { const a = typeof document !== "undefined" && document.activeElement; return !!(a && ((a.dataset && a.dataset.g) || (a.closest && a.closest(".xl-part")))); };
-  return { render, onAction, onInput, onPaste, onKey, onFocus, onBlur, goTo, dropRow, undo, onControl, editing, changed, openTrace, traceView, save, keepPlan, saveWeek, link };
+  return { render, onAction, onInput, onPaste, onKey, onFocus, onBlur, matchFind, goTo, dropRow, undo, onControl, editing, changed, openTrace, traceView, save, keepPlan, saveWeek, link };
 }
