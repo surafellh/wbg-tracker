@@ -50,5 +50,5 @@ begin
 end $$;
 revoke all on function public.wbg_cf_last_workday(), public.wbg_cf_missing(date), public.wbg_cf_remind_people(), public.wbg_cf_send_reminders(), public.wbg_cf_reminder(jsonb, jsonb) from public, anon, authenticated;
 grant execute on function public.wbg_cf_reminder(jsonb, jsonb) to authenticated;
--- 09:00 in Addis Ababa, Monday to Saturday. Does nothing while the switch is off.
-select cron.schedule('wbg-cash-reminder', '0 6 * * 1-6', 'select public.wbg_cf_send_reminders()');
+-- 14:00 in Addis Ababa, Monday to Saturday. Does nothing while the switch is off.
+select cron.schedule('wbg-cash-reminder', '0 11 * * 1-6', 'select public.wbg_cf_send_reminders()');
