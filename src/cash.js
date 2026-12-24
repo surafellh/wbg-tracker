@@ -8,15 +8,17 @@ import { createEnter } from "./cashenter.js";
 import { createGrid } from "./cashgrid.js";
 import { createImport } from "./cashimport.js";
 import { createAsk } from "./cashask.js";
+import { createUndo } from "./cashundo.js";
 import { FIN_UNITS_FALLBACK, num, sum } from "./cashcalc.js";
 
 const SHORT = { "wagwago-electric": "Wagwago Trading", trucksload: "TrucksLoad", geez: "Geez", "niyat-consultancy": "Niyat", "wanza-logistics": "Wanza" };
 const FULL = { "wagwago-electric": "Wagwago Trading (Electric and Corporate)" };
 const TABS = [["top", "This week"], ["enter", "Enter data"]];
 
-export function createCash(c) {
+export function createCash(c0) {
+  const c = Object.create(c0, { api: { value: () => UN.wrapped() } });   // saves pass the undo recorder
   const { state, esc } = c;
-  const S = (state.cf = { items: [], itemsAll: [], logAll: [], log: [], bank: [], types: [], settings: {}, loaded: 0, view: "top", scope: "all", week: [], notes: null, undo: null, uu: null, busy: false, m: null });
+  const S = (state.cf = { items: [], itemsAll: [], logAll: [], log: [], bank: [], types: [], settings: {}, loaded: 0, view: "top", scope: "all", week: [], notes: null, undos: [], said: false, busy: false, m: null });
   const A = () => c.auth() || {};
   const canSee = () => cashView({ ...A(), roleRaw: A().raw });
   const canWrite = (unit) => cashWrite({ ...A(), roleRaw: A().raw }, unit);
@@ -40,14 +42,15 @@ export function createCash(c) {
       on("cfsettings", "settings", "updatedAt", (snap) => Object.fromEntries(snap.docs.map((d) => [d.id, d.data().value])))];
   }
   // Run one or more saves under a lock. fn returns the last api result; the first error stops everything and is shown.
-  async function run(fn, okMsg) {
-    if (S.busy) return false; S.busy = true;
+  async function run(fn, okMsg, quiet) {
+    if (S.busy) return false; S.busy = true; if (!quiet) UN.start();
     try { const r = await fn(); if (r && r.error) { c.toast(msg(r)); return false; } if (okMsg) c.toast(okMsg); return r || true; }
     catch (e) { c.toast(c.errText(e)); return false; }
-    finally { S.busy = false; c.render(); }
+    finally { if (!quiet) UN.stop(okMsg || "The last change"); S.busy = false; c.render(); }
   }
   const itemRow = (it, src) => ({ src: src || "", id: it.id, unit: it.unit, kind: it.kind, party: it.party, description: it.description, ref: it.ref || "", typeCode: it.typeCode || "", bucket: it.bucket || 1, amount: it.amount, total: it.total ?? "", currency: it.currency || "ETB", priority: it.priority, expected: it.expected || "", status: it.status, settledOn: it.settledOn || "", note: it.note || "", enteredOn: it.enteredOn, section: it.section || "", unplanned: !!it.unplanned, firstWeek: it.firstWeek || "" });
   const logRow = (l) => ({ fxRate: l.fxRate ?? "", id: l.id, unit: l.unit, day: l.day, kind: l.kind, bank: l.bank, amount: l.amount, currency: l.currency || "ETB", party: l.party, description: l.description, typeCode: l.typeCode, itemId: l.itemId || "", itemCode: l.itemCode || "", note: l.note });
+  const UN = createUndo({ S, api: () => c0.api(), auth: () => A(), itemRow, logRow });
   const loggedFor = (itemId, skipId) => sum(S.log.filter((l) => l.itemId === itemId && l.id !== skipId), (l) => l.amount);
   const realBank = () => S.bank;
   const knownBanks = (unit) => { const all = [...new Set([...S.bank.filter((b) => b.unit === unit).map((b) => b.bank), ...S.log.filter((l) => l.unit === unit && l.bank).map((l) => l.bank)])].sort(); const named = all.filter((b) => b !== "All banks"); return named.length ? named : all; };
@@ -62,15 +65,16 @@ export function createCash(c) {
   }
   async function restoreEntry(table, id) {
     const l = table === "cf_log" ? S.logAll.find((q) => q.id === id) : null;
-    await run(async () => { const res = await c.api().restoreCf(A(), table, id); if (res && res.error) return res; if (l && l.itemId) { const e = await setOpen(l.itemId, loggedFor(l.itemId, l.id) + num(l.amount), l.day); if (e && e.error) return e; } return res; }, "Restored");
+    await run(async () => { const res = await c.api().restoreCf(A(), table, id); if (res && res.error) return res; if (l && l.itemId) { const e = await setOpen(l.itemId, loggedFor(l.itemId, l.id) + num(l.amount), l.day); if (e && e.error) return e; } return res; }, "Restored", true);
   }
-  async function undoImport() {
-    const u = S.uu; if (!u) return; S.uu = null;
-    await run(async () => { for (const f of [...u.steps].reverse()) { const r = await f(); if (r && r.error) return r; } return { ok: true }; }, `${u.label} was undone`);
+  async function undoLast() {
+    const u = S.undos[S.undos.length - 1]; if (!u || S.busy) return; S.busy = true; let r;
+    try { r = await UN.back(u); } catch (e) { r = { stop: c.errText(e) }; } finally { S.busy = false; }
+    S.said = false; if (r && r.error) c.toast(msg(r)); else { S.undos.pop(); c.toast(r && r.stop ? r.stop : `Undone: ${u.label}`); } c.render();
   }
 
   // ---------------- page ----------------
-  const undoBar = () => (S.uu ? `<div class="cf-note cf-undo">${esc(S.uu.label)} was applied. <button class="btn small" data-cf="uu-undo">Undo</button> <button class="btn small ghost" data-cf="uu-x">Dismiss</button></div>` : "") + (S.undo ? `<div class="cf-note cf-undo">${esc(S.undo.label)} was deleted. <button class="btn small" data-cf="undo">Undo</button> <button class="btn small ghost" data-cf="undo-x">Dismiss</button></div>` : "");
+  const undoBar = () => { const u = S.undos[S.undos.length - 1]; return S.said && u ? `<div class="cf-snack" role="status"><span>${esc(u.label)}</span><button class="btn small primary" data-cf="undo">Undo</button><button class="btn small ghost" data-cf="undo-x" aria-label="Close">×</button></div>` : ""; };
   function renderCash() {
     if (!canSee()) return `<div class="cf"><div class="empty"><b>Cash flow</b>You do not have access to the cash flow. Ask for the cash view in Admin > Access.</div></div>`;
     subscribe();
@@ -107,10 +111,9 @@ export function createCash(c) {
     if (x === "fix") { const d = el.dataset; S.view = "enter"; GR.goTo({ tab: d.t, unit: d.unit, day: d.day, row: d.row ? JSON.parse(d.row) : null }); return; }
     if (x === "view") { S.view = el.dataset.v; c.render(); }
     else if (x === "close") closeModal();
-    else if (x === "undo") { const u = S.undo; S.undo = null; if (u) await restoreEntry(u.table, u.id); else c.render(); }
-    else if (x === "undo-x") { S.undo = null; c.render(); }
-    else if (x === "uu-undo") await undoImport();
-    else if (x === "uu-x") { S.uu = null; c.render(); }
+    else if (x === "undo") await undoLast();
+    else if (x === "undo-x") { S.said = false; c.render(); }
+    else if (x === "bring") await restoreEntry(el.dataset.t, id);
     else if (x === "trace") GR.openTrace(id, el.dataset.t || "item");
   }
   function onControl(el) {
@@ -133,9 +136,9 @@ export function createCash(c) {
   main.addEventListener("focusout", (e) => { if (e.target.dataset && e.target.dataset.g) GR.onBlur(); });
   main.addEventListener("paste", (e) => { if (e.target.dataset && e.target.dataset.g) GR.onPaste(e); });
   main.addEventListener("keydown", (e) => { if (e.target.dataset && e.target.dataset.g) GR.onKey(e); });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && S.m) closeModal(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && S.m) closeModal(); if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && state.tab === "cashflow" && S.view === "enter" && !S.m && (!e.target.closest || !e.target.closest("input:not([data-g]),textarea")) && canWrite()) { e.preventDefault(); GR.undo(); } });
 
-  const hh = { S, c, esc, A, plain, money, scopeUnits, writableUnits, allUnits, canWrite, realBank, knownBanks, lastBank, ushort, uname, itemRow, logRow, todayRow, run, drawModal, closeModal, fx, setOpen, typesEff };
+  const hh = { S, c, esc, A, plain, money, scopeUnits, writableUnits, allUnits, canWrite, realBank, knownBanks, lastBank, ushort, uname, itemRow, logRow, todayRow, run, undoLast, pushUndo: UN.push, drawModal, closeModal, fx, setOpen, typesEff };
   const ASK = createAsk(hh); hh.ask = ASK;
   const GR = createGrid(hh);
   hh.grid = GR;
