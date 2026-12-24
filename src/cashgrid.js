@@ -3,7 +3,7 @@
 // Type in the cells, paste rows from Excel, add rows, Save. Receivables and payables work as they do in Excel: type what remains, or remove the line
 // when it is fully paid. A daily row that names a line takes the amount off it. Every change is kept (cf_history) and can be traced from the row.
 import { num, sum, addDays, weekStart, bankAt, MONTHS } from "./cashcalc.js";
-import { weekPlan, remainingOf, originalOf, loggedOf, amountFor, r2, trace, norm, matchTaken, takenOf, MATCHED, ACCEPTED } from "./cashlines.js";
+import { weekPlan, byOrder, remainingOf, originalOf, loggedOf, amountFor, r2, trace, norm, matchTaken, takenOf, MATCHED, ACCEPTED } from "./cashlines.js";
 import * as XL from "./cashxl.js";
 import { createCalendar, inWeeks } from "./cashdate.js";
 
@@ -38,14 +38,13 @@ export function createGrid(h) {
 
   // ---------- columns ----------
   const unitCol = (fixed) => (multi() ? [{ k: "unit", t: "sel", label: "Unit", w: 150, fixed, opts: h.writableUnits().map((u) => [u, h.ushort(u)]) }] : []);
-  const RANK = { High: 0, Normal: 1, Low: 2 };
   const PRI = [["High", "High"], ["Normal", "Normal"], ["Low", "Low"]];
   const lineCols = (who, due, done) => [...unitCol(true), { k: "party", t: "text", label: who, w: 200 }, { k: "left", t: "num", label: "Remaining (ETB)", w: 132 }, { k: "expected", t: "date", label: due, w: 108 }, { k: "priority", t: "sel", label: "Priority", w: 84, opts: PRI }, { k: "_done", t: "ro", label: done, w: 120 }, { k: "_orig", t: "ro", label: "Original", w: 120 },
     { k: "typeCode", t: "text", label: "Category", w: 130, list: "gr-types" }, { k: "ref", t: "text", label: "Invoice / LC ref", w: 115 }, { k: "description", t: "text", label: "Description", w: 200 }];
   const dayCols = (who, bank) => [{ k: "day", t: "date", label: "Date", w: 110 }, ...unitCol(), { k: "party", t: "text", label: who, w: 170 }, { k: "description", t: "text", label: "Description", w: 185 }, { k: "typeCode", t: "text", label: "Type", w: 95, list: "gr-types" },
     { k: "amount", t: "num", label: "Amount (ETB)", w: 130 }, { k: "bank", t: "text", label: bank, w: 135, list: "gr-banks" }, { k: "note", t: "text", label: "Check no. / ref", w: 115 }, { k: "itemCode", t: "text", label: "Take off line", w: 115, list: "gr-codes" }, { k: "_left", t: "ro", label: "Line remaining", w: 120 }];
   const SHEETS = {
-    plan: { label: "Weekly plan", hint: "Payments first, High priority on top. “Bank after paying” starts from the last bank balance and goes red where the money runs out: lower the priority of those, or tick them and defer them. What is not paid this week moves to next week by itself.", cols: () => [{ k: "itemCode", t: "text", label: "Line", w: 84, list: "gr-codes", fixed: true }, ...unitCol(true), { k: "kind", t: "sel", label: "Collect / Pay", w: 84, opts: [["out", "Pay"], ["in", "Collect"]], fixed: true },
+    plan: { label: "Weekly plan", hint: "Put the most important payments on top: drag ⠿, or tick rows and use Move. Everyone sees this order on This week. “Bank after paying” goes red where the money runs out: move those down, or tick them and defer them. What is not paid this week moves to next week by itself.", cols: () => [{ k: "itemCode", t: "text", label: "Line", w: 84, list: "gr-codes", fixed: true }, ...unitCol(true), { k: "kind", t: "sel", label: "Collect / Pay", w: 84, opts: [["out", "Pay"], ["in", "Collect"]], fixed: true },
       { k: "priority", t: "sel", label: "Priority", w: 84, opts: PRI }, { k: "party", t: "text", label: "Who", w: 175 }, { k: "expected", t: "date", label: "Due date", w: 104 }, { k: "_roll", t: "ro", label: "Carried over", w: 96 }, { k: "_left", t: "ro", label: "Remaining", w: 116 }, { k: "planned", t: "num", label: "Planned this week", w: 128 }, { k: "_bank", t: "ro", label: "Bank after paying", w: 128 }, { k: "_wk", t: "ro", label: "Done this week", w: 116 }, { k: "description", t: "text", label: "Description", w: 220 }] },
     col: { label: "Daily collection", hint: "Money received, one row each. Put the line's code in “Take off line” and the amount comes off the receivable by itself. For money moved between our own banks write Transfer as the type.", cols: () => dayCols("Received from", "Credited to bank") },
     pay: { label: "Daily payment", hint: "Money paid, one row each. Put the line's code in “Take off line” and the amount comes off the payable by itself. For money moved between our own banks write Transfer as the type.", cols: () => dayCols("Paid to", "Paid from bank") },
@@ -60,7 +59,7 @@ export function createGrid(h) {
   const planRows = () => weekPlan({ items: S.items.filter((i) => units().includes(i.unit)), log: S.log, week: S.week }, ws(), today());
   function source(tab) {
     const us = units();
-    if (tab === "plan") return planRows().sort((a, b) => (a.it.kind === "out" ? 0 : 1) - (b.it.kind === "out" ? 0 : 1) || (RANK[a.it.priority] ?? 1) - (RANK[b.it.priority] ?? 1) || a.date.localeCompare(b.date) || b.planned - a.planned).map((p) => ({ id: p.it.id, ...p.it, src: p }));
+    const ord = byOrder(G.ord || S.order); if (tab === "plan") return planRows().sort((a, b) => (a.it.kind === "out" ? 0 : 1) - (b.it.kind === "out" ? 0 : 1) || (a.left < 0.5) - (b.left < 0.5) || ord(a, b)).map((p) => ({ id: p.it.id, ...p.it, src: p }));
     if (isLine(tab)) return S.items.filter((i) => i.kind === KIND[tab] && us.includes(i.unit) && (i.status === "open" ? !G.closed : G.closed)).sort(byDue);
     const cmp = (a, b) => b.day.localeCompare(a.day) || h.ushort(a.unit).localeCompare(h.ushort(b.unit)) || String(a.bank).localeCompare(String(b.bank));
     if (tab === "bank") return S.bank.filter((b) => us.includes(b.unit) && inDay(b.day)).sort(cmp);
@@ -153,7 +152,8 @@ export function createGrid(h) {
     const types = [...new Set(["Transfer", ...S.types.filter((t) => t.active && (!want || t.kind === "both" || t.kind === want)).map((t) => t.code), ...S.items.filter((i) => !want || i.kind === want).map((i) => i.typeCode)].filter(Boolean))];
     const body = rows.map((vr, ri) => {
       const on = G.sel.has(vr.key), tag = isLine(tab) && vr.src ? esc(vr.src.code || "") : ri + 1;
-      return `<tr class="${on ? "picked " : ""}${(vr.src ? touched(tab, vr.key) : filled(tab, vr.key)) ? "dirty" : ""}"><th class="rn${isLine(tab) ? " code" : ""}"><label><input type="checkbox" data-cfc="grsel" data-key="${esc(vr.key)}" ${on ? "checked" : ""} aria-label="Select row ${ri + 1}"><span>${tag}</span></label></th>${cols.map((col) => cell(tab, vr, col, ri)).join("")}</tr>`;
+      const grip = tab === "plan" && S.order && vr.src && vr.src.src.left >= 0.5 ? `<span class="xl-grip" draggable="true" data-key="${esc(vr.key)}" title="Drag to move this line up or down" aria-hidden="true">⠿</span>` : "";
+      return `<tr${vr.src ? ` data-row="${esc(vr.key)}"` : ""} class="${on ? "picked " : ""}${(vr.src ? touched(tab, vr.key) : filled(tab, vr.key)) ? "dirty" : ""}"><th class="rn${isLine(tab) ? " code" : tab === "plan" ? " grab" : ""}"><label><input type="checkbox" data-cfc="grsel" data-key="${esc(vr.key)}" ${on ? "checked" : ""} aria-label="Select row ${ri + 1}"><span>${tag}</span></label>${grip}</th>${cols.map((col) => cell(tab, vr, col, ri)).join("")}</tr>`;
     }).join("");
     const ms = matches(), err = Object.values(G.err)[0], canAdd = !(isLine(tab) && G.closed);
     return `<section class="xl">
@@ -162,7 +162,7 @@ export function createGrid(h) {
       <div class="xl-tabs top" role="tablist">${TABS.map((k) => `<button type="button" role="tab" aria-selected="${k === tab}" class="xl-tab${k === tab ? " on" : ""}" data-cf="g-tab" data-v="${k}">${SHEETS[k].label}${pending(k).length ? ` <span class="xl-dot" title="Not saved yet">${pending(k).length}</span>` : ""}</button>`).join("")}</div>
       <div class="xl-bar in">${dateBar(tab)}<span class="xl-acts">${canAdd ? `<button class="btn small" data-cf="g-add">+ Add row</button><button class="btn small" data-cf="g-add" data-n="10">+ 10 rows</button>` : ""}${tab === "bank" && us.length === 1 && !G.back ? `<button class="btn small" data-cf="g-banks" title="One row for each bank account, opening with the last closing balance">Fill in all banks</button>` : ""}${binOf(tab).length ? `<button class="btn small" data-cf="g-bin" aria-expanded="${G.bin}">Deleted (${binOf(tab).length})</button>` : ""}<button class="btn small" data-cf="g-undo" ${G.past.length || S.undos.length ? "" : "disabled"} title="Take back the last change (Ctrl+Z)">↶ Undo</button><button class="btn small" data-cf="g-discard" ${n ? "" : "disabled"}>Discard</button><button class="btn primary small" data-cf="g-save" ${n ? "" : "disabled"}>Save${n ? ` ${n} change${n > 1 ? "s" : ""}` : ""}</button></span></div>
       <div id="xlSel">${selBar()}</div>${err ? `<div class="cf-note neg" role="alert">${esc(err.msg)}</div>` : ""}${G.bin ? binPanel(tab) : ""}
-      <div class="xl-scroll"><table class="xl-grid"><thead><tr><th class="rn${isLine(tab) ? " code" : ""}"><label><input type="checkbox" data-cfc="grall" ${rows.length && rows.every((r) => G.sel.has(r.key)) ? "checked" : ""} aria-label="Select all rows"><span>${isLine(tab) ? "Line" : ""}</span></label></th>${cols.map((col) => `<th style="min-width:${col.w}px" class="${col.t === "num" || col.t === "ro" ? "num" : ""}">${esc(col.label)}</th>`).join("")}</tr></thead>
+      <div class="xl-scroll"><table class="xl-grid"><thead><tr><th class="rn${isLine(tab) ? " code" : tab === "plan" ? " grab" : ""}"><label><input type="checkbox" data-cfc="grall" ${rows.length && rows.every((r) => G.sel.has(r.key)) ? "checked" : ""} aria-label="Select all rows"><span>${isLine(tab) ? "Line" : ""}</span></label></th>${cols.map((col) => `<th style="min-width:${col.w}px" class="${col.t === "num" || col.t === "ro" ? "num" : ""}">${esc(col.label)}</th>`).join("")}</tr></thead>
         <tbody>${body || `<tr><td colspan="${cols.length + 1}" class="muted xl-empty">${emptyText(tab)}</td></tr>`}${canAdd ? `<tr class="xl-addrow" data-cf="g-add"><th class="rn">+</th><td colspan="${cols.length}">Add a row</td></tr>` : ""}</tbody></table></div>
       <div class="xl-foot">${totals(tab, all)}${all.length > rows.length ? `<button class="lnk" data-cf="g-more">Showing ${rows.length} of ${all.length}. Show more</button>` : ""}</div>
       <datalist id="gr-banks">${banks.map((b) => `<option value="${esc(b)}">`).join("")}</datalist><datalist id="gr-codes">${codes}</datalist><datalist id="gr-types">${types.map((x) => `<option value="${esc(x)}">`).join("")}</datalist></section>`;
@@ -171,15 +171,33 @@ export function createGrid(h) {
   // ---------- ticked rows: one bar with what can be done with them ----------
   const picked = () => rowsOf(G.tab).filter((r) => G.sel.has(r.key));
   function selBar() {
-    const tab = G.tab, rs = picked(), n = rs.length; if (!n) return `<div class="small muted xl-hint">${esc(SHEETS[tab].hint)}</div>`;
+    const tab = G.tab, rs = picked(), n = rs.length; if (!n) return `<div class="small muted xl-hint">${esc(tab === "plan" && !S.order ? "High priority on top. “Bank after paying” goes red where the money runs out: lower the priority of those, or tick them and defer them. What is not paid this week moves to next week by itself." : SHEETS[tab].hint)}</div>`;
     const b = (act, label, v, cls) => `<button type="button" class="btn small${cls ? " " + cls : ""}" data-cf="${act}" data-v="${v || ""}">${label}</button>`, line = isLine(tab), closed = line && G.closed, saved = rs.filter((r) => r.src), what = `${n} ${line || tab === "plan" ? "line" : "row"}${n > 1 ? "s" : ""}`, off = b("g-unsel", "Cancel", "", "ghost");
     if (G.ask === "del") { const k = line || tab === "plan" ? sum(saved, (r) => linked(r.src)) : 0; return `<div class="xl-sel ask" role="alertdialog"><b>Delete ${what} because ${n > 1 ? "they are" : "it is"} not correct?</b>${k ? `<span class="small">${k} daily entr${k > 1 ? "ies stay" : "y stays"} in the daily sheets.</span>` : ""}${b("g-dodel", "Yes, delete", "", "primary")}${b("g-ask", "Keep", "", "ghost")}</div>`; }
     const one = n === 1 && saved.length && (line || tab === "plan") && saved[0].src.status === "open" && rem(saved[0].src) > 0.5 ? saved[0].src : null;
     if (G.ask === "part" && one) return partForm(one);
     return `<div class="xl-sel"><b>${what} ticked</b>${line && !closed ? b("g-paid", tab === "ar" ? "Collected in full" : "Paid in full") : ""}${one ? b("g-ask", one.kind === "in" ? "Part collected" : "Part paid", "part") : ""}
-      ${(line && !closed) || tab === "plan" ? `<span class="xl-grp"><span class="small muted">Defer</span>${[1, 2, 3, 4].map((k) => b("g-move", k === 1 ? "Next week" : k + " weeks", String(k))).join("")}</span>` : ""}
+      ${(line && !closed) || tab === "plan" ? `${tab === "plan" && S.order && saved.length ? `<span class="xl-grp"><span class="small muted">Move</span>${b("g-shift", "↑ Up", "up")}${b("g-shift", "↓ Down", "down")}${b("g-shift", "To the top", "top")}</span>` : ""}<span class="xl-grp"><span class="small muted">Defer</span>${[1, 2, 3, 4].map((k) => b("g-move", k === 1 ? "Next week" : k + " weeks", String(k))).join("")}</span>` : ""}
       ${tab === "plan" ? b("g-out", "Take out of this week") : ""}${n === 1 && saved.length ? `<button type="button" class="btn small" data-cf="trace" data-id="${esc(saved[0].src.id)}" data-t="${line || tab === "plan" ? "item" : "row"}">History</button>` : ""}${b("g-ask", "Delete, not correct", "del", "danger")}${off}</div>`;
   }
+  // ---------- order of the lines: shown at once, saved a moment later, so several moves in a row are one save ----------
+  let ordT = 0, ordWas = null;
+  const openIds = () => source("plan").filter((r) => r.src.left >= 0.5).map((r) => r.id);   // payments first, then collections
+  function setOrder(ids, was) {
+    G.ord = new Map([...(G.ord || new Map((S.order || []).map((o) => [o.itemId, o.pos]))), ...ids.map((id, i) => [id, i + 1])]); ordWas = ordWas || was; c.render(); clearTimeout(ordT);
+    ordT = setTimeout(async () => {
+      const back = ordWas, put = async (list) => { const r = await c.api().saveCfOrder(A(), list); if (!(r && r.error)) { const s = new Set(list); S.order = [...(S.order || []).filter((o) => !s.has(o.itemId)), ...list.map((id, i) => ({ itemId: id, pos: i + 1, unit: (S.items.find((x) => x.id === id) || {}).unit }))]; } return r; };
+      if (S.busy) { setOrder(ids, back); return; } ordWas = null; const ok = await h.run(() => put(ids), "", true); G.ord = null; if (ok) h.pushUndo("New order saved", { steps: [() => put(back)] }); c.render();
+    }, 700);
+  }
+  function place(keys, to) { const was = openIds(), mv = was.filter((id) => keys.includes(id)); if (!mv.length) return; const next = to(was, mv); if (next.join() !== was.join()) setOrder(next, was); }
+  const shift = (how) => place(picked().filter((r) => r.src).map((r) => r.key), (was, mv) => {
+    if (how === "top") return [...mv, ...was.filter((id) => !mv.includes(id))]; const a = [...was], on = (id) => mv.includes(id), kind = (id) => (S.items.find((i) => i.id === id) || {}).kind, swap = (i, k) => { if (on(a[i]) && !on(a[k]) && kind(a[i]) === kind(a[k])) [a[i], a[k]] = [a[k], a[i]]; };
+    if (how === "up") for (let i = 1; i < a.length; i++) swap(i, i - 1); else for (let i = a.length - 2; i >= 0; i--) swap(i, i + 1); return a;
+  });
+  // dropped on another row: a ticked row takes the other ticked rows with it
+  function dropRow(key, target, after) { if (key === target) return; const keys = G.sel.has(key) ? picked().filter((r) => r.src).map((r) => r.key) : [key]; place(keys, (was, mv) => { if (mv.includes(target)) return was; const rest = was.filter((id) => !mv.includes(id)), i = rest.indexOf(target); if (i < 0) return was; rest.splice(i + (after ? 1 : 0), 0, ...mv); return rest; }); }
+
   // ---------- part of a line was collected or paid ----------
   // It is a daily entry like any other (it shows in Daily collection / payment and in the cash movement) that names the line, so the amount comes off by itself.
   const loose = (it) => { const w = norm(it.party).split(" ").filter((x) => x.length > 3), hit = (l) => norm(l.party).split(" ").some((x) => w.includes(x)); return S.log.filter((l) => l.unit === it.unit && l.kind === it.kind && !l.itemId && !isXfer(l.typeCode) && l.day >= addDays(today(), -60) && num(l.amount) <= rem(it) + 0.005 && (hit(l) || !l.party)).sort((a, b) => hit(b) - hit(a) || b.day.localeCompare(a.day)).slice(0, 15); };
@@ -409,7 +427,7 @@ export function createGrid(h) {
     else if (x === "g-goto") { G.day = v; c.render(); }
     else if (x === "g-back") { G.back = !!v; c.render(); }
     else if (x === "g-closed") { G.closed = !!v; c.render(); }
-    else if (x === "g-ask") { G.ask = v; paintSel(); const a = v === "part" && document.getElementById("pcAmt"); if (a) a.focus(); } else if (x === "g-part") return part(false); else if (x === "g-partlink") return part(true); else if (x === "g-unsel") { unsel(); paintSel(); } else if (x === "g-dodel") return del(); else if (x === "g-out") return takeOut();
+    else if (x === "g-ask") { G.ask = v; paintSel(); const a = v === "part" && document.getElementById("pcAmt"); if (a) a.focus(); } else if (x === "g-part") return part(false); else if (x === "g-partlink") return part(true); else if (x === "g-unsel") { unsel(); paintSel(); } else if (x === "g-dodel") return del(); else if (x === "g-out") return takeOut(); else if (x === "g-shift") shift(v);
     else if (x === "g-paid") fillPicked("left", (r) => (r.src && canChange(r) ? "" : null));
     else if (x === "g-move") { const t = G.tab, base = t === "plan" ? ws() : weekStart(today()); fillPicked("expected", (r) => (canChange(r) && !(t === "plan" && r.src && r.src.src.left < 0.5) ? inWeeks(base, toIso(val(t, r, "expected")), Number(v)) : null)); }
     else if (x === "g-who") { G.who = !G.who; c.render(); }
@@ -426,5 +444,5 @@ export function createGrid(h) {
     if (k === "grsel" || k === "grall") { G.ask = ""; for (const key of k === "grall" ? G.keys[G.tab] : [el.dataset.key]) if (el.checked) G.sel.add(key); else G.sel.delete(key); paintSel(); return; }
     unsel(); if (k === "grdate" && isoOk(v)) G.day = v === today() ? "" : v; else if (k === "grunit") S.scope = v; c.render(); }
   const editing = () => { const a = typeof document !== "undefined" && document.activeElement; return !!(a && ((a.dataset && a.dataset.g) || (a.closest && a.closest(".xl-part")))); };
-  return { render, onAction, onInput, onPaste, onKey, onFocus, onBlur, goTo, undo, onControl, editing, changed, openTrace, traceView, save, keepPlan, saveWeek, link };
+  return { render, onAction, onInput, onPaste, onKey, onFocus, onBlur, goTo, dropRow, undo, onControl, editing, changed, openTrace, traceView, save, keepPlan, saveWeek, link };
 }

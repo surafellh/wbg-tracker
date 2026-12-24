@@ -9,6 +9,7 @@ import { createGrid } from "./cashgrid.js";
 import { createImport } from "./cashimport.js";
 import { createAsk } from "./cashask.js";
 import { createUndo } from "./cashundo.js";
+import { createRemind } from "./cashremind.js";
 import { FIN_UNITS_FALLBACK, num, sum } from "./cashcalc.js";
 
 const SHORT = { "wagwago-electric": "Wagwago Trading", trucksload: "TrucksLoad", geez: "Geez", "niyat-consultancy": "Niyat", "wanza-logistics": "Wanza" };
@@ -18,7 +19,7 @@ const TABS = [["top", "This week"], ["enter", "Enter data"]];
 export function createCash(c0) {
   const c = Object.create(c0, { api: { value: () => UN.wrapped() } });   // saves pass the undo recorder
   const { state, esc } = c;
-  const S = (state.cf = { items: [], itemsAll: [], logAll: [], log: [], bank: [], types: [], settings: {}, loaded: 0, view: "top", scope: "all", week: [], notes: null, undos: [], said: false, busy: false, m: null });
+  const S = (state.cf = { items: [], itemsAll: [], logAll: [], log: [], bank: [], types: [], settings: {}, loaded: 0, view: "top", scope: "all", week: [], notes: null, order: null, undos: [], said: false, busy: false, m: null });
   const A = () => c.auth() || {};
   const canSee = () => cashView({ ...A(), roleRaw: A().raw });
   const canWrite = (unit) => cashWrite({ ...A(), roleRaw: A().raw }, unit);
@@ -38,7 +39,7 @@ export function createCash(c0) {
   function subscribe() {
     if (!c.db() || subs.length || !canSee()) return;
     const on = (col, key, order, fn) => c.db().collection(col).orderBy(order).limit(10000).onSnapshot((snap) => { const arr = fn ? fn(snap) : snap.docs.map((d) => ({ id: d.id, ...d.data() })); if (key === "items" || key === "log") { S[key + "All"] = arr; S[key] = arr.filter((x) => !x.deletedAt); } else S[key] = arr; S.loaded++; if (state.tab === "cashflow" && !S.m && !S.busy && !(GR && GR.editing())) c.render(); }, () => { S.loaded++; });
-    subs = [on("cftypes", "types", "sort"), on("cfitems", "items", "createdAt"), on("cfbank", "bank", "day"), on("cflog", "log", "day"), on("cfweek", "week", "week"), on("cfnotes", "notes", "createdAt"),
+    subs = [on("cftypes", "types", "sort"), on("cfitems", "items", "createdAt"), on("cfbank", "bank", "day"), on("cflog", "log", "day"), on("cfweek", "week", "week"), on("cfnotes", "notes", "createdAt"), on("cforder", "order", "pos"),
       on("cfsettings", "settings", "updatedAt", (snap) => Object.fromEntries(snap.docs.map((d) => [d.id, d.data().value])))];
   }
   // Run one or more saves under a lock. fn returns the last api result; the first error stops everything and is shown.
@@ -107,6 +108,7 @@ export function createCash(c0) {
     if (x && x.startsWith("top-")) { TOP.onAction(el); return; }
     if (x && x.startsWith("g-")) { await GR.onAction(el); return; }
     if (x && x.startsWith("t-imp")) { await I.onAction(el); return; }
+    if (x && x.startsWith("rem-")) { await REM.onAction(el); return; }
     if (x && x.startsWith("ask")) { await ASK.onAction(el); return; }
     if (x === "fix") { const d = el.dataset; S.view = "enter"; GR.goTo({ tab: d.t, unit: d.unit, day: d.day, row: d.row ? JSON.parse(d.row) : null }); return; }
     if (x === "view") { S.view = el.dataset.v; c.render(); }
@@ -119,6 +121,7 @@ export function createCash(c0) {
   function onControl(el) {
     const k = el.dataset.cfc;
     if (k && k.startsWith("t13imp")) { I.onControl(el); c.render(); return; }
+    if (k === "remwho") { REM.onControl(el); return; }
     if (k === "topunit") { S.scope = el.value; c.render(); return; }
     if (k && k.startsWith("gr")) { GR.onControl(k, el.value, el); return; }
     c.render();
@@ -134,12 +137,19 @@ export function createCash(c0) {
   main.addEventListener("input", (e) => { if (e.target.dataset && e.target.dataset.g) GR.onInput(e.target); });
   main.addEventListener("focusin", (e) => { if (e.target.dataset && e.target.dataset.g) GR.onFocus(e.target); });
   main.addEventListener("focusout", (e) => { if (e.target.dataset && e.target.dataset.g) GR.onBlur(); });
+  const grip = (e) => e.target.closest && e.target.closest(".xl-grip"), rowAt = (e) => { const tr = e.target.closest && e.target.closest(".xl-grid tbody tr[data-row]"); return tr; }; let drag = "";
+  const unmark = () => document.querySelectorAll(".xl-grid tr.drop-a,.xl-grid tr.drop-b").forEach((x) => x.classList.remove("drop-a", "drop-b"));
+  main.addEventListener("dragstart", (e) => { const g = grip(e); if (!g) return; drag = g.dataset.key; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", ""); e.dataTransfer.setDragImage(g.closest("tr"), 10, 10); });
+  main.addEventListener("dragover", (e) => { const tr = drag && rowAt(e); if (!tr) return; e.preventDefault(); unmark(); const r = tr.getBoundingClientRect(); tr.classList.add(e.clientY > r.top + r.height / 2 ? "drop-b" : "drop-a"); });
+  main.addEventListener("drop", (e) => { const tr = drag && rowAt(e); if (!tr) return; e.preventDefault(); const after = tr.classList.contains("drop-b"), k = drag; drag = ""; unmark(); GR.dropRow(k, tr.dataset.row, after); });
+  main.addEventListener("dragend", () => { drag = ""; unmark(); });
   main.addEventListener("paste", (e) => { if (e.target.dataset && e.target.dataset.g) GR.onPaste(e); });
   main.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.closest && e.target.closest(".xl-part input")) { e.preventDefault(); document.querySelector('[data-cf="g-part"]').click(); return; } if (e.target.dataset && e.target.dataset.g) GR.onKey(e); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && S.m) closeModal(); if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && state.tab === "cashflow" && S.view === "enter" && !S.m && (!e.target.closest || !e.target.closest("input:not([data-g]),textarea")) && canWrite()) { e.preventDefault(); GR.undo(); } });
 
   const hh = { S, c, esc, A, plain, money, scopeUnits, writableUnits, allUnits, canWrite, realBank, knownBanks, lastBank, ushort, uname, itemRow, logRow, todayRow, run, undoLast, pushUndo: UN.push, drawModal, closeModal, fx, setOpen, typesEff };
   const ASK = createAsk(hh); hh.ask = ASK;
+  const REM = createRemind(hh); hh.remind = REM;
   const GR = createGrid(hh);
   hh.grid = GR;
   const T = { imp: null }, I = createImport(hh, T);

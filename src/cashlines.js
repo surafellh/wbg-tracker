@@ -10,6 +10,10 @@ export const remainingOf = (it, log) => (it.status && it.status !== "open" ? 0 :
 export const originalOf = (it) => Math.max(num(it.total), num(it.amount));
 export const amountFor = (remaining, logged) => r2(num(remaining) + num(logged));
 
+// The order people gave the lines by moving them up and down. Lines nobody moved come after those, by priority and due date.
+const PRANK = { High: 0, Normal: 1, Low: 2 };
+export const byOrder = (order) => { const m = order instanceof Map ? order : new Map((order || []).map((o) => [o.itemId, o.pos])), pos = (x) => m.get(x.it.id) ?? 1e9; return (a, b) => pos(a) - pos(b) || (PRANK[a.it.priority] ?? 1) - (PRANK[b.it.priority] ?? 1) || a.date.localeCompare(b.date) || b.planned - a.planned; };
+
 // The lines of one week. A line belongs to the week of its due date; unpaid lines of earlier weeks roll into the current week.
 // A saved plan figure (cf_week_lines) wins over the due date: it can plan part of a line, add a line early, or leave one out (0).
 export function weekPlan({ items, log, week }, ws, today) {
