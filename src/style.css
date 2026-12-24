@@ -1394,3 +1394,38 @@ td.c-acc{min-width:150px}td.c-acc select,td.c-acc input{width:100%;margin-bottom
 .xl-match{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:10px;background:var(--surface)}
 .xl-match select{max-width:360px}
 .cf .cf-table td .pill{white-space:nowrap}
+
+/* Cash "This week": the sheets as a report, seven days side by side */
+.rp-p{margin-bottom:14px;overflow:hidden}
+.rp-tabs{margin:4px 0 12px}
+.rp{width:100%;border-collapse:separate;border-spacing:0;font-size:13.5px;color:var(--ink)}
+.rp th,.rp td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;background:var(--surface)}
+.rp th{font:600 12.5px/1.25 inherit;font-family:inherit;text-transform:none;letter-spacing:0;color:var(--ink);background:var(--surface-2);vertical-align:bottom;white-space:nowrap}
+.rp th small{display:block;font-weight:400;font-size:11.5px;color:var(--muted)}
+.rp .n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.rp:not(.list):not(.open) td:first-child{min-width:190px;max-width:300px}
+.rp:not(.list) td:first-child,.rp:not(.list) th:first-child{position:sticky;left:0;z-index:1}
+.rp td.w{max-width:520px}
+.rp .t{border-left:1px solid var(--line);font-weight:600}
+.rp th.now,.rp th.pick{box-shadow:inset 0 -3px 0 var(--brand)}
+.rp td.pick{background:var(--brand-soft)}
+.rp th.fut{color:var(--muted)}
+.rp tr.in td,.rp tr.out td{font-weight:700}
+.rp tr.in td:first-child{color:var(--good)}.rp tr.out td:first-child{color:var(--bad)}
+.rp tr.rp-sub td{padding-top:5px;padding-bottom:5px;font-size:13px;color:var(--muted);font-weight:400}
+.rp tr.rp-sub td:first-child{padding-left:24px}
+.rp tr.big td{font-weight:700;background:var(--surface-2)}
+.rp tr.gap td{color:var(--bad)}
+.rp tr.own td{color:var(--muted);font-style:italic}
+.rp tr.day td{background:var(--surface-2);border-top:2px solid var(--line)}
+.rp tr.day.pick td{background:var(--brand-soft)}
+.rp td.bad{color:var(--bad)}
+.rp-warn{color:var(--bad)}
+.rp-l{border:0;background:none;padding:0;margin:0;font:inherit;color:inherit;text-align:inherit;cursor:pointer}
+.rp-l:hover{text-decoration:underline;text-underline-offset:3px}
+.rp-l:focus-visible{outline:2px solid var(--brand);outline-offset:2px;border-radius:3px}
+.rp-seg{display:inline-flex;gap:6px}
+@media (max-width:700px){.rp:not(.list):not(.open) td:first-child{min-width:130px;max-width:150px}.rp th,.rp td{padding:7px 8px}}
+.rp th.d,.rp:not(.list) th.t{width:9%;min-width:92px}
+.cf .cf-table th.num{font-family:inherit}
+.cf .cf-table td:nth-child(3){white-space:nowrap}
