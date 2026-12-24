@@ -19,7 +19,7 @@ const TABS = [["top", "This week"], ["enter", "Enter data"]];
 export function createCash(c0) {
   const c = Object.create(c0, { api: { value: () => UN.wrapped() } });   // saves pass the undo recorder
   const { state, esc } = c;
-  const S = (state.cf = { items: [], itemsAll: [], logAll: [], log: [], bank: [], types: [], settings: {}, loaded: 0, view: "top", scope: "all", week: [], notes: null, order: null, undos: [], said: false, busy: false, m: null });
+  const S = (state.cf = { items: [], itemsAll: [], logAll: [], log: [], bank: [], types: [], settings: {}, loaded: 0, view: "top", scope: "all", week: [], notes: null, order: null, groups: null, undos: [], said: false, busy: false, m: null });
   const A = () => c.auth() || {};
   const canSee = () => cashView({ ...A(), roleRaw: A().raw });
   const canWrite = (unit) => cashWrite({ ...A(), roleRaw: A().raw }, unit);
@@ -39,7 +39,7 @@ export function createCash(c0) {
   function subscribe() {
     if (!c.db() || subs.length || !canSee()) return;
     const on = (col, key, order, fn) => c.db().collection(col).orderBy(order).limit(10000).onSnapshot((snap) => { const arr = fn ? fn(snap) : snap.docs.map((d) => ({ id: d.id, ...d.data() })); if (key === "items" || key === "log") { S[key + "All"] = arr; S[key] = arr.filter((x) => !x.deletedAt); } else S[key] = arr; S.loaded++; if (state.tab === "cashflow" && !S.m && !S.busy && !(GR && GR.editing())) c.render(); }, () => { S.loaded++; });
-    subs = [on("cftypes", "types", "sort"), on("cfitems", "items", "createdAt"), on("cfbank", "bank", "day"), on("cflog", "log", "day"), on("cfweek", "week", "week"), on("cfnotes", "notes", "createdAt"), on("cforder", "order", "pos"),
+    subs = [on("cftypes", "types", "sort"), on("cfitems", "items", "createdAt"), on("cfbank", "bank", "day"), on("cflog", "log", "day"), on("cfweek", "week", "week"), on("cfnotes", "notes", "createdAt"), on("cforder", "order", "pos"), on("cfgroups", "groups", "updatedAt"),
       on("cfsettings", "settings", "updatedAt", (snap) => Object.fromEntries(snap.docs.map((d) => [d.id, d.data().value])))];
   }
   // Run one or more saves under a lock. fn returns the last api result; the first error stops everything and is shown.
