@@ -1440,3 +1440,4 @@ td.c-acc{min-width:150px}td.c-acc select,td.c-acc input{width:100%;margin-bottom
 .ask-m{margin:6px 0;padding:8px 10px;border-radius:8px;background:var(--surface-2);color:var(--ink);white-space:pre-line}.ask-m.reply{border-left:3px solid var(--good)}
 .ask-b{padding:14px 16px}.ask-b textarea{width:100%;box-sizing:border-box;font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:10px}
 .ask-a{white-space:nowrap}.btn.ask-open{border-color:var(--brand)}
+.cf-snack{position:fixed;left:16px;bottom:16px;z-index:900;display:flex;gap:10px;align-items:center;max-width:calc(100vw - 150px);padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);box-shadow:0 8px 24px rgba(0,0,0,.35)}

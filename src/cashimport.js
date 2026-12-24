@@ -122,11 +122,11 @@ export function createImport(h, T) {
       // the daily entries that explain what came off, also from earlier days: the accounts page is often lowered a day or two later
       if (bal) for (const m of matchTaken([...items2.values()], [...log2.values()], unit)) if (m.sure) { const e = await h.grid.link(m.it, m.logs, undo); if (e && e.error) return e; nMatch++; }
       return { ok: true };
-    });
+    }, "", true);
     const lines = [nLog ? `Collections and payments: <b>${nLog}</b> movement${nLog > 1 ? "s" : ""} recorded${nLink ? `, <b>${nLink}</b> taken off open lines` : ""}.` : "", nBank ? `Bank: <b>${nBank}</b> bank day${nBank > 1 ? "s" : ""} saved.` : "", nBal ? `Receivables and payables: <b>${nBal}</b> line${nBal > 1 ? "s" : ""} updated.` : "", nMatch ? `Matched: <b>${nMatch}</b> of them with the daily payments and collections that explain the change.` : ""].filter(Boolean);
     if (!lines.length) lines.push("Nothing new to save.");
     const check = im.plans.flatMap((p) => p.warn.map((w) => `${dLong(p.day)}: ${w}`)); if (check.length) notes.push("Check these in the files (they are not fixed by the import):", ...check);
-    if (undo.length) S.uu = { label: "The upload", steps: undo }; T.imp = null; S.m = { type: "result", title: "Upload finished", lines, notes }; h.drawModal();
+    if (undo.length) h.pushUndo("Upload finished", { steps: undo }); T.imp = null; S.m = { type: "result", title: "Upload finished", lines, notes }; h.drawModal();
   }
 
   async function onAction(el) {
