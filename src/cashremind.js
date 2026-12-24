@@ -1,4 +1,4 @@
-// Cash flow: the switch of the daily reminder (Enter data, super admins only). The message itself is sent by the database at 09:00 (upgrade 40).
+// Cash flow: the switch of the daily reminder (Enter data, super admins only). The message itself is sent by the database at 09:00 (upgrade 41).
 export function createRemind(h) {
   const { S, c, esc } = h, R = { info: null, open: false, asked: false };
   const admin = () => (h.A() || {}).role === "super_admin" && h.canWrite("*");

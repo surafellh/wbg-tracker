@@ -134,7 +134,7 @@ export function createCash(c0) {
     if (t.id === "cfImportDaily") { if (t.files.length) I.onFiles(t.files); t.value = ""; return; }
     if (t.dataset && t.dataset.cfc) onControl(t);
   });
-  main.addEventListener("input", (e) => { if (e.target.dataset && e.target.dataset.g) GR.onInput(e.target); });
+  main.addEventListener("input", (e) => { if (e.target.id === "mtFind") { GR.matchFind(e.target.value); return; } if (e.target.dataset && e.target.dataset.g) GR.onInput(e.target); });
   main.addEventListener("focusin", (e) => { if (e.target.dataset && e.target.dataset.g) GR.onFocus(e.target); });
   main.addEventListener("focusout", (e) => { if (e.target.dataset && e.target.dataset.g) GR.onBlur(); });
   const grip = (e) => e.target.closest && e.target.closest(".xl-grip"), rowAt = (e) => { const tr = e.target.closest && e.target.closest(".xl-grid tbody tr[data-row]"); return tr; }; let drag = "";
@@ -144,7 +144,7 @@ export function createCash(c0) {
   main.addEventListener("drop", (e) => { const tr = drag && rowAt(e); if (!tr) return; e.preventDefault(); const after = tr.classList.contains("drop-b"), k = drag; drag = ""; unmark(); GR.dropRow(k, tr.dataset.row, after); });
   main.addEventListener("dragend", () => { drag = ""; unmark(); });
   main.addEventListener("paste", (e) => { if (e.target.dataset && e.target.dataset.g) GR.onPaste(e); });
-  main.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.closest && e.target.closest(".xl-part input")) { e.preventDefault(); document.querySelector('[data-cf="g-part"]').click(); return; } if (e.target.dataset && e.target.dataset.g) GR.onKey(e); });
+  main.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.closest && e.target.closest(".xl-part input")) { e.preventDefault(); const go = document.querySelector('[data-cf="g-part"]'); if (go) go.click(); return; } if (e.target.dataset && e.target.dataset.g) GR.onKey(e); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && S.m) closeModal(); if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && state.tab === "cashflow" && S.view === "enter" && !S.m && (!e.target.closest || !e.target.closest("input:not([data-g]),textarea")) && canWrite()) { e.preventDefault(); GR.undo(); } });
 
   const hh = { S, c, esc, A, plain, money, scopeUnits, writableUnits, allUnits, canWrite, realBank, knownBanks, lastBank, ushort, uname, itemRow, logRow, todayRow, run, undoLast, pushUndo: UN.push, drawModal, closeModal, fx, setOpen, typesEff };
