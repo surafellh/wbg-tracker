@@ -57,15 +57,17 @@ export const noCollect = (map, it) => isOwn(it) || isLost(map, it);
 export const notPlanned = (it, map) => (isTotalLoan(it) ? "it is the total of a loan. Plan its instalment instead" : isOwn(it) ? "sister companies and related parties are not planned" : lcEarly(it) ? "LC goods are not here yet. Mark it at customs or in stock first" : isLost(map, it) ? "it is marked Not collectable" : "");
 
 export const catOf = (it) => { const s = STAGES.find((x) => x[0] === lcStage(it)); return s ? s[1] : String(it.typeCode || "").trim() || "No category"; };
-// The filter: first Collectable / Not collectable / Everything, then any number of categories in it (none pressed = all of them). st = { view, cats }
-export const VIEWS = [["yes", "Collectable"], ["no", LOST], ["all", "Everything"]];
-const inV = (map, v, it) => v === "all" || (v === "no") === noCollect(map, it);
-export const inFilter = (map, st, it) => inV(map, st.view, it) && (!st.cats.length || st.cats.includes(catOf(it)));
+// The filter of the receivables: first Expected soon (collectable, without LC goods that are not here yet) / Collectable / Not collectable / Everything, then any number of categories in it (none pressed = all of them). st = { view, cats }
+export const VIEWS = [["near", "Expected soon"], ["yes", "Collectable"], ["no", LOST], ["all", "Everything"]];
+const inV = (map, v, it) => v === "near" ? !noCollect(map, it) && !lcEarly(it) : v === "all" || (v === "no") === noCollect(map, it);
+export const newFilter = (view) => ({ view: view || "near", cats: [] });
+export const inFilter = (map, st, it, cat = catOf) => inV(map, st.view, it) && (!st.cats.length || st.cats.includes(cat(it)));
 export function setFilter(st, d) { const k = d.slice(0, 2), x = d.slice(2); if (k === "v|") { st.view = x; st.cats = []; } else if (!x) st.cats = []; else st.cats = st.cats.includes(x) ? st.cats.filter((q) => q !== x) : [...st.cats, x]; }
-export function catBar({ items, map, left, st, act, attr, show, esc }) {
+// cat = how a line's category is named; views false = only the categories (payables)
+export function catBar({ items, map, left, st, act, attr, show, esc, cat = catOf, views = true }) {
   const n = (l) => `${l.length} · ${show(Math.round(sum(l, left))) || 0}`, chip = (d, on, label, l) => `<button type="button" class="xl-seg grp${on ? " on" : ""}" aria-pressed="${on}" data-cf="${act}" data-${attr}="${esc(d)}"><span>${esc(label)}</span><small>${n(l)}</small></button>`;
-  const mine = items.filter((i) => inV(map, st.view, i)), cats = new Map(); for (const i of mine) { const k = catOf(i); (cats.get(k) || cats.set(k, []).get(k)).push(i); }
+  const mine = items.filter((i) => inV(map, st.view, i)), cats = new Map(); for (const i of mine) { const k = cat(i); (cats.get(k) || cats.set(k, []).get(k)).push(i); }
   const at = ([k, l]) => { const s = STAGES.findIndex((x) => x[1] === k); return isOwn(l[0]) ? 90 : s >= 0 ? 10 + s : 0; }, list = [...cats].sort((a, b) => at(a) - at(b) || sum(b[1], left) - sum(a[1], left));
-  return `<div class="grp-bar" role="group" aria-label="What to show">${VIEWS.map(([v, l]) => chip("v|" + v, st.view === v, l, items.filter((i) => inV(map, v, i)))).join("")}</div>
+  return `${!views ? "" : `<div class="grp-bar" role="group" aria-label="What to show">${VIEWS.map(([v, l]) => chip("v|" + v, st.view === v, l, items.filter((i) => inV(map, v, i)))).join("")}</div>`}
     <div class="grp-bar sub" role="group" aria-label="Categories, press one or more"><span class="small muted">Categories, press one or more</span>${list.map(([k, l]) => chip("c|" + k, st.cats.includes(k), k, l)).join("")}${st.cats.length ? `<button type="button" class="lnk" data-cf="${act}" data-${attr}="c|">Show all of them</button>` : ""}</div>`;
 }

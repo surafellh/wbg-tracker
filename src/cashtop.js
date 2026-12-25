@@ -2,7 +2,7 @@
 // Summary = bank balance, payments due, money expected, and the week day by day. The other tabs show each sheet as a report (cashreport.js).
 import { num, sum, etb, addDays, weekStart, bankAt, countsIn, MONTHS, DAYN } from "./cashcalc.js";
 import { weekPlan, byOrder } from "./cashlines.js";
-import { dueOf, needsWeek, setFilter } from "./cashgroups.js";
+import { dueOf, needsWeek, setFilter, newFilter } from "./cashgroups.js";
 import { createForecast } from "./cash13.js";
 import { createReport, dayFig as figOf, isXfer, gapByBank } from "./cashreport.js";
 
@@ -12,7 +12,7 @@ const PRI = { High: 0, Normal: 1, Low: 2 };
 
 export function createTop(h) {
   const { S, c, esc } = h, mny = h.money;
-  const T = (S.top = { ws: "", cal: false, cm: "", drill: null, all: {}, tab: "sum", view: "week", day: "", open: "", flt: { view: "yes", cats: [] }, own: false, hist: true, asof: "" });
+  const T = (S.top = { ws: "", cal: false, cm: "", drill: null, all: {}, tab: "sum", view: "week", day: "", open: "", flt: newFilter(), fltPay: newFilter("all"), own: false, hist: true, asof: "" });
   const today = () => c.todayIso;
   const wk = () => T.ws || weekStart(today());
   const curWeek = () => weekStart(today());
@@ -138,7 +138,7 @@ export function createTop(h) {
     if (x === "top-shift") { T.ws = addDays(wk(), 7 * Number(d)); T.drill = null; T.day = ""; } else if (x === "top-week") { T.ws = d || ""; T.drill = null; T.day = ""; } else if (x === "top-drill") { T.drill = T.drill === d ? null : d; if (T.drill) to = ".cf-drill"; }
     else if (x === "top-cal") T.cal = !T.cal; else if (x === "top-cm") T.cm = d; else if (x === "top-pick") { T.ws = weekStart(d) === curWeek() ? "" : weekStart(d); T.day = d; T.drill = null; T.cm = d.slice(0, 7); if (T.view === "day") to = "#rp-" + d; }
     else if (x === "top-tab") { T.tab = d; T.drill = null; T.open = ""; to = ".rp-tabs"; } else if (x === "top-view") { T.view = d; T.day = ""; } else if (x === "top-day") { T.view = "day"; T.day = d; to = "#rp-" + d; } else if (x === "top-open") T.open = T.open === d ? "" : d;
-    else if (x === "top-grp") { setFilter(T.flt, d); T.open = ""; }
+    else if (x === "top-grp") { setFilter(T.tab === "ap" ? T.fltPay : T.flt, d); T.open = ""; }
     else if (x === "top-close") T.drill = null; else if (x === "top-all") T.all[d] = !T.all[d];
     c.render(); window.scrollTo(0, y); const n = to && document.querySelector(to); if (n) n.scrollIntoView({ block: "nearest" });
   }

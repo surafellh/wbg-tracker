@@ -5,8 +5,9 @@
 import { num, sum, addDays, weekStart, bankAt, MONTHS } from "./cashcalc.js";
 import { weekPlan, byOrder, remainingOf, originalOf, loggedOf, amountFor, r2, trace, norm, matchTaken, takenOf, MATCHED, ACCEPTED } from "./cashlines.js";
 import * as XL from "./cashxl.js";
-import { STAGES, TOTAL_LOAN, LOST, groupMap, isOwn, isLost, noCollect, inFilter, setFilter, catBar, lcStage, lcEarly, lcHere, lcPay, dueOf, rollDate, rightWeek, needsWeek, notPlanned } from "./cashgroups.js";
+import { STAGES, TOTAL_LOAN, LOST, groupMap, isOwn, isLost, noCollect, inFilter, setFilter, newFilter, catBar, lcStage, lcEarly, lcHere, lcPay, dueOf, rollDate, rightWeek, needsWeek, notPlanned } from "./cashgroups.js";
 import { createCalendar, inWeeks } from "./cashdate.js";
+import { payCat } from "./cashrows.js";
 
 const isoOk = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s + "T00:00:00Z")) && new Date(s + "T00:00:00Z").toISOString().slice(0, 10) === s;
 const MON = Object.fromEntries(MONTHS.map((m, i) => [m.toLowerCase(), i + 1]));
@@ -30,7 +31,7 @@ const blank = () => Object.fromEntries(TABS.map((t) => [t, {}])), none = () => O
 
 export function createGrid(h) {
   const { S, c, esc } = h, A = h.A, today = () => c.todayIso;
-  const G = (S.grid = { tab: "plan", ws: "", day: "", back: false, closed: false, who: false, match: false, edits: blank(), news: none(), seq: 0, err: {}, past: [], bin: false, flt: { view: "yes", cats: [] }, sel: new Set(), ask: "", focus: null, keys: none(), max: 300 });
+  const G = (S.grid = { tab: "plan", ws: "", day: "", back: false, closed: false, who: false, match: false, edits: blank(), news: none(), seq: 0, err: {}, past: [], bin: false, flt: newFilter(), fltPay: newFilter("all"), sel: new Set(), ask: "", focus: null, keys: none(), max: 300 });
   const ws = () => G.ws || weekStart(today()), day = () => G.day || today();
   const units = () => { const w = h.writableUnits(); return S.scope !== "all" && w.includes(S.scope) ? [S.scope] : w; };
   const multi = () => units().length > 1;
@@ -61,7 +62,7 @@ export function createGrid(h) {
   function source(tab) {
     const us = units(), gm = groupMap(S.groups);
     const ord = byOrder(G.ord || S.order); if (tab === "plan") return planRows().sort((a, b) => (a.it.kind === "out" ? 0 : 1) - (b.it.kind === "out" ? 0 : 1) || (a.left < 0.5) - (b.left < 0.5) || ord(a, b)).map((p) => ({ id: p.it.id, ...p.it, src: p }));
-    if (isLine(tab)) return S.items.filter((i) => i.kind === KIND[tab] && us.includes(i.unit) && (i.status === "open" ? !G.closed : G.closed) && (tab !== "ar" || inFilter(gm, G.flt, i))).sort((a, b) => (tab === "ar" ? noCollect(gm, a) - noCollect(gm, b) : 0) || byDue(a, b));
+    if (isLine(tab)) return S.items.filter((i) => i.kind === KIND[tab] && us.includes(i.unit) && (i.status === "open" ? !G.closed : G.closed) && (tab === "ar" ? inFilter(gm, G.flt, i) : inFilter(gm, G.fltPay, i, payCat))).sort((a, b) => (tab === "ar" ? noCollect(gm, a) - noCollect(gm, b) : 0) || byDue(a, b));
     const cmp = (a, b) => b.day.localeCompare(a.day) || h.ushort(a.unit).localeCompare(h.ushort(b.unit)) || String(a.bank).localeCompare(String(b.bank));
     if (tab === "bank") return S.bank.filter((b) => us.includes(b.unit) && inDay(b.day)).sort(cmp);
     return S.log.filter((l) => l.kind === KIND[tab] && us.includes(l.unit) && inDay(l.day)).sort(cmp);
@@ -454,7 +455,7 @@ export function createGrid(h) {
     const back = [...new Set(ids.map((id) => was.get(id) || ""))].map((o) => () => put(ids.filter((id) => (was.get(id) || "") === o), o));
     if (await h.run(() => put(ids, g), "", true)) { h.pushUndo(g ? `${n} marked ${LOST}` : `${n} collectable again`, { steps: back }); c.render(); }
   }
-  const groupFilter = (tab) => tab === "ar" ? catBar({ items: S.items.filter((i) => i.kind === "in" && units().includes(i.unit) && (i.status === "open" ? !G.closed : G.closed)), map: groupMap(S.groups), left: G.closed ? originalOf : rem, st: G.flt, act: "g-gsee", attr: "v", show, esc }) : "";
+  const groupFilter = (tab) => { if (!isLine(tab)) return ""; const ar = tab === "ar"; return catBar({ items: S.items.filter((i) => i.kind === KIND[tab] && units().includes(i.unit) && (i.status === "open" ? !G.closed : G.closed)), map: groupMap(S.groups), left: G.closed ? originalOf : rem, st: ar ? G.flt : G.fltPay, act: "g-gsee", attr: "v", show, esc, ...(ar ? {} : { cat: payCat, views: false }) }); };
   async function putInPlan() {
     const w = weekStart(today()), inn = new Set(weekPlan({ items: S.items.filter((i) => units().includes(i.unit)), log: S.log, week: S.week, groups: S.groups }, w, today()).map((p) => p.it.id)), gm = groupMap(S.groups), all = picked().filter((r) => r.src && rem(r.src) > 0.5 && !inn.has(r.src.id)).map((r) => r.src), its = all.filter((it) => !notPlanned(it, gm)), no = all.find((it) => notPlanned(it, gm)); unsel();
     if (its.length < all.length) c.toast(`${all.length - its.length} not put in the plan: ${notPlanned(no, gm)}`, "err");
@@ -515,7 +516,7 @@ export function createGrid(h) {
     else if (x === "g-back") { G.back = !!v; c.render(); }
     else if (x === "g-closed") { G.closed = !!v; c.render(); }
     else if (x === "g-ask") { G.ask = v; M.on.clear(); M.q = ""; M.off = true; paintSel(); const a = v === "part" && document.getElementById("pcAmt"); if (a) a.focus(); } else if (x === "g-part") return part(); else if (x === "g-mdo") return matchSave(); else if (x === "g-munlink") return unmatch(el.dataset.id);
-    else if (x === "g-mlook") { const it = S.items.find((i) => i.id === el.dataset.key); if (it) { unsel(); G.flt = { view: "all", cats: [] }; G.tab = it.kind === "in" ? "ar" : "ap"; G.closed = it.status !== "open"; G.sel.add(it.id); G.ask = "match"; G.match = false; M.on.clear(); M.q = ""; c.render(); const e = document.getElementById("xlSel"); if (e) e.scrollIntoView({ block: "center" }); } } else if (x === "g-unsel") { unsel(); paintSel(); } else if (x === "g-dodel") return del(); else if (x === "g-out") return takeOut(); else if (x === "g-shift") shift(v); else if (x === "g-plan") return putInPlan(); else if (x === "g-grp") return setGroup(v); else if (x === "g-cat") return setCat(v); else if (x === "g-gsee") { unsel(); setFilter(G.flt, v); G.max = 300; c.render(); }
+    else if (x === "g-mlook") { const it = S.items.find((i) => i.id === el.dataset.key); if (it) { unsel(); G.flt = newFilter("all"); G.fltPay = newFilter("all"); G.tab = it.kind === "in" ? "ar" : "ap"; G.closed = it.status !== "open"; G.sel.add(it.id); G.ask = "match"; G.match = false; M.on.clear(); M.q = ""; c.render(); const e = document.getElementById("xlSel"); if (e) e.scrollIntoView({ block: "center" }); } } else if (x === "g-unsel") { unsel(); paintSel(); } else if (x === "g-dodel") return del(); else if (x === "g-out") return takeOut(); else if (x === "g-shift") shift(v); else if (x === "g-plan") return putInPlan(); else if (x === "g-grp") return setGroup(v); else if (x === "g-cat") return setCat(v); else if (x === "g-gsee") { unsel(); setFilter(G.tab === "ap" ? G.fltPay : G.flt, v); G.max = 300; c.render(); }
     else if (x === "g-paid") fillPicked("left", (r) => (r.src && canChange(r) ? "" : null));
     else if (x === "g-move") { const t = G.tab, base = t === "plan" ? ws() : weekStart(today()); fillPicked("expected", (r) => { if (!canChange(r) || (t === "plan" && r.src && r.src.src.left < 0.5)) return null; const now = toIso(val(t, r, "expected")); if (!r.src || !lcEarly(r.src) || !isoOk(now)) return inWeeks(base, now, Number(v)); return addDays(now, 7 * Number(v)); }); }
     else if (x === "g-who") { G.who = !G.who; c.render(); }
