@@ -3,7 +3,7 @@
 // Units work the way they do in Excel: they type what REMAINS (or remove the line). `amountFor` turns that into the stored amount,
 // so a daily entry linked to the line and a balance typed by hand can never subtract the same money twice.
 import { num, sum, addDays, weekStart } from "./cashcalc.js";
-import { isOwn, isTotalLoan, held, dueOf, stageAhead, weekSet } from "./cashgroups.js";
+import { isOwn, isTotalLoan, held, dueOf, stageAhead, weekSet, lcStage } from "./cashgroups.js";
 import { regKey, isRegId } from "./cashregular.js";
 
 export const r2 = (x) => Math.round(num(x) * 100) / 100;
@@ -135,7 +135,8 @@ export function compareBalances(rows, items, log, unit, kind) {
   pass((r, p) => { const k = grp(r.party, r.typeCode); if (k !== grp(p.it.party, p.it.typeCode) || cR.get(k) !== 1 || cP.get(k) !== 1) return false; const a = new Set(norm(r.description).split(" ").filter((w) => w.length > 1)), b = norm(p.it.description).split(" ").filter((w) => w.length > 1), n = b.filter((w) => a.has(w)).length; return n >= 2 || (n > 0 && n * 2 >= Math.min(a.size, b.length)); });
   const text = (r, it) => ["party", "description", "ref", "typeCode"].some((k) => r[k] && norm(r[k]) !== norm(it[k]));
   for (const { r: r0, hit } of todo) {
-    const ahead = hit && stageAhead(hit.it, { ...r0, kind }), r = hit && isTotalLoan(hit.it) ? { ...r0, typeCode: hit.it.typeCode, expected: "" } : ahead ? { ...r0, typeCode: hit.it.typeCode, expected: "" } : hit && weekSet(hit.it) ? { ...r0, expected: "" } : r0;   // a week that finance set in the app stays
+    const f = { ...r0, kind }, ahead = hit && stageAhead(hit.it, f), mine = hit && hit.it.typeCode && !(lcStage(hit.it) && lcStage(f) && !ahead);   // the category in the app stays; only an LC line moves on to the stage in the Excel
+    const r = hit ? { ...r0, typeCode: mine ? hit.it.typeCode : r0.typeCode, expected: isTotalLoan(hit.it) || ahead || weekSet(hit.it) ? "" : r0.expected } : r0;   // a week that finance set in the app stays
     if (!hit) { res.push({ act: "add", r, to: r.amount }); continue; }
     const act = same(r.amount, hit.left) ? (laterDate(r.expected, hit.it.expected) !== String(hit.it.expected || "").slice(0, 10) || text(r, hit.it) ? "date" : "same") : r.amount < hit.left ? "lower" : "raise";
     res.push({ act, r, it: hit.it, from: hit.left, to: r.amount });

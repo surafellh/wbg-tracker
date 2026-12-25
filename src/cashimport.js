@@ -20,7 +20,7 @@ export function createImport(h, T) {
   const replan = () => {
     const im = T.imp; if (!im) return;
     im.plans = planAll(im.files, { unit: im.unit, items: S.items, log: S.log, bank: h.realBank(), types: S.types, bankName: (b) => (b ? appBank(im.unit, b) : "") });
-    for (const p of im.plans) for (const r of p.rows) { if (r.typeCode && r.typeCode !== XFER && !S.types.some((t) => t.code === r.typeCode)) r.typeCode = ""; }
+    for (const p of im.plans) for (const r of p.rows) { if (r.typeCode && r.typeCode !== XFER && !S.types.some((t) => t.active && t.code === r.typeCode)) r.typeCode = ""; }
     // the balances of the newest file only: an older file would bring paid lines back
     const f = im.plans.length ? im.files.slice().sort((a, b) => (a.day || "").localeCompare(b.day || "")).filter((x) => x.ar || x.ap).pop() : null, was = im.bal ? { ar: im.bal.ar && im.bal.ar.on, ap: im.bal.ap && im.bal.ap.on } : {};
     const newest = S.bank.concat(S.log).filter((x) => x.unit === im.unit).reduce((m, x) => (x.day > m ? x.day : m), ""), stale = f && f.day && f.day < newest && S.items.some((i) => i.unit === im.unit) ? newest : "";

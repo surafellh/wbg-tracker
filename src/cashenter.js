@@ -13,7 +13,7 @@ export function createEnter(h) {
   }
   function renderEnter() {
     const miss = missingDays();
-    return `<div class="cf-body"><div class="xl-top"><button class="btn small" data-cf="t-imp-pick">Upload the unit's Excel</button><input type="file" id="cfImportDaily" accept=".xlsx,.xls,.zip" multiple hidden><button class="btn small" data-cf="g-xl">Download to Excel</button>${h.regular.button()}${h.remind.button()}${miss.length ? `<span class="small neg">No bank balance for ${miss.map((d) => esc(dMini(d))).join(", ")}</span>` : ""}</div>${h.grid.dlPanel()}${h.regular.panel()}${h.remind.panel()}${h.ask.panel()}${h.imp.renderPanel()}${h.grid.render()}</div>`;
+    return `<div class="cf-body"><div class="xl-top"><button class="btn small" data-cf="t-imp-pick">Upload the unit's Excel</button><input type="file" id="cfImportDaily" accept=".xlsx,.xls,.zip" multiple hidden><button class="btn small" data-cf="g-xl">Download to Excel</button>${h.regular.button()}${h.types.button()}${h.remind.button()}${miss.length ? `<span class="small neg">No bank balance for ${miss.map((d) => esc(dMini(d))).join(", ")}</span>` : ""}</div>${h.grid.dlPanel()}${h.regular.panel()}${h.types.panel()}${h.remind.panel()}${h.ask.panel()}${h.imp.renderPanel()}${h.grid.render()}</div>`;
   }
   return { renderEnter };
 }

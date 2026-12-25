@@ -10,6 +10,8 @@ import { createImport } from "./cashimport.js";
 import { createAsk } from "./cashask.js";
 import { createUndo } from "./cashundo.js";
 import { createRemind } from "./cashremind.js";
+import { createTypes } from "./cashtypes.js";
+import { useTypes } from "./cashrows.js";
 import { createDates } from "./cashdates.js";
 import { createRegular } from "./cashregular.js";
 import { useLines } from "./cashgroups.js";
@@ -23,6 +25,7 @@ export function createCash(c0) {
   const c = Object.create(c0, { api: { value: () => UN.wrapped() } });   // saves pass the undo recorder
   const { state, esc } = c;
   const S = (state.cf = { items: [], itemsAll: [], logAll: [], log: [], bank: [], types: [], settings: {}, loaded: 0, view: "top", scope: "all", week: [], notes: null, order: null, groups: null, plan: null, fc: null, got: {}, undos: [], said: false, busy: false, m: null });
+  useTypes(() => S.types);
   useLines(() => ({ items: S.items, week: S.week }));
   const A = () => c.auth() || {};
   const canSee = () => cashView({ ...A(), roleRaw: A().raw });
@@ -114,6 +117,7 @@ export function createCash(c0) {
     if (x && x.startsWith("g-")) { await GR.onAction(el); return; }
     if (x && x.startsWith("t-imp")) { await I.onAction(el); return; }
     if (x && x.startsWith("rem-")) { await REM.onAction(el); return; }
+    if (x && x.startsWith("ty-")) { await TY.onAction(el); return; }
     if (x && x.startsWith("dt-")) { await DT.onAction(el); return; }
     if (x && x.startsWith("reg-")) { await REG.onAction(el); return; }
     if (x && x.startsWith("ask")) { await ASK.onAction(el); return; }
@@ -128,6 +132,7 @@ export function createCash(c0) {
   function onControl(el) {
     const k = el.dataset.cfc;
     if (k && k.startsWith("t13imp")) { I.onControl(el); c.render(); return; }
+    if (k === "tykind") { TY.onControl(el); return; }
     if (k === "remwho") { REM.onControl(el); return; }
     if (k === "topown" || k === "tophist" || k === "topasof") { TOP.onControl(el); return; }
     if (k === "topunit") { S.scope = el.value; c.render(); return; }
@@ -158,7 +163,7 @@ export function createCash(c0) {
   const hh = { S, c, esc, A, plain, money, scopeUnits, writableUnits, allUnits, canWrite, realBank, knownBanks, lastBank, ushort, uname, itemRow, logRow, todayRow, run, undoLast, pushUndo: UN.push, drawModal, closeModal, fx, setOpen, typesEff };
   const ASK = createAsk(hh); hh.ask = ASK;
   const REM = createRemind(hh); hh.remind = REM;
-  const REG = createRegular(hh); hh.regular = REG; const DT = createDates(hh); hh.dates = DT;
+  const REG = createRegular(hh); hh.regular = REG; const TY = createTypes(hh); hh.types = TY; const DT = createDates(hh); hh.dates = DT;
   const GR = createGrid(hh);
   hh.grid = GR;
   const T = { imp: null }, I = createImport(hh, T);
