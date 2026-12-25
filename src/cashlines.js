@@ -2,7 +2,8 @@
 // A line keeps `amount` = remaining + everything recorded against it in the daily sheets, and `total` = the amount it started with.
 // Units work the way they do in Excel: they type what REMAINS (or remove the line). `amountFor` turns that into the stored amount,
 // so a daily entry linked to the line and a balance typed by hand can never subtract the same money twice.
-import { num, sum, addDays, weekStart, dateOf } from "./cashcalc.js";
+import { num, sum, addDays, weekStart } from "./cashcalc.js";
+import { isOwn, lcEarly, dueOf, stageAhead } from "./cashgroups.js";
 
 export const r2 = (x) => Math.round(num(x) * 100) / 100;
 export const loggedOf = (log, itemId) => sum(log.filter((l) => l.itemId === itemId), (l) => l.amount);
@@ -16,17 +17,19 @@ export const byOrder = (order) => { const m = order instanceof Map ? order : new
 
 // The lines of one week. A line belongs to the week of its due date; unpaid lines of earlier weeks roll into the current week.
 // A saved plan figure (cf_week_lines) wins over the due date: it can plan part of a line, add a line early, or leave one out (0).
-// Receivables in group A (Not collectable) are not expected: only what was really received shows. A finished week keeps the plan it was saved with.
+// Sister companies and related parties are never in it. Receivables marked Not collectable (group A) and LC goods that have not arrived are not expected: only what was really received shows.
+// A finished week keeps the plan it was saved with.
 export function weekPlan({ items, log, week, groups }, ws, today) {
   const lost = new Set((groups || []).filter((g) => g.grp === "A").map((g) => g.itemId));
   const we = addDays(ws, 6), cur = ws === weekStart(today), out = [], saved = new Map((week || []).filter((w) => w.week === ws && w.itemId).map((w) => [w.itemId, w]));
   const by = new Map(); for (const l of log) if (l.itemId) (by.get(l.itemId) || by.set(l.itemId, []).get(l.itemId)).push(l);
   for (const it of items) {
+    if (isOwn(it)) continue;
     const lg = by.get(it.id) || [], before = sum(lg.filter((l) => l.day < ws), (l) => l.amount), paid = r2(sum(lg.filter((l) => l.day >= ws && l.day <= we), (l) => l.amount));
-    const wl = saved.get(it.id), open = !it.status || it.status === "open", date = dateOf(it, open ? today : it.enteredOn || today), start = Math.max(0, r2(num(it.amount) - before));
+    const wl = saved.get(it.id), open = !it.status || it.status === "open", date = dueOf(it, open ? today : it.enteredOn || today), start = Math.max(0, r2(num(it.amount) - before));
     const inWeek = date >= ws && date <= we, rolled = cur && !inWeek && date < ws && open && start > 0.5;
     if (wl ? !(num(wl.planned) > 0.5 || paid > 0.5) : !(inWeek || rolled || paid > 0.5)) continue;
-    const skip = lost.has(it.id) && !(wl && we < today); if (skip && paid < 0.5) continue;
+    const skip = (lost.has(it.id) || lcEarly(it)) && !(wl && we < today); if (skip && paid < 0.5) continue;
     const planned = skip ? paid : wl ? Math.max(num(wl.planned), 0) || paid : inWeek || rolled ? Math.max(start, paid) : paid;
     if (planned < 0.5 && paid < 0.5) continue;
     const closedBy = !open && (it.settledOn || "0000") <= we, remaining = open ? Math.max(0, r2(num(it.amount) - sum(lg, (l) => l.amount))) : 0;
@@ -129,7 +132,8 @@ export function compareBalances(rows, items, log, unit, kind) {
   const cR = count(todo.filter((t) => !t.hit).map((t) => grp(t.r.party, t.r.typeCode))), cP = count(pool.filter((p) => !p.used).map((p) => grp(p.it.party, p.it.typeCode)));
   pass((r, p) => { const k = grp(r.party, r.typeCode); if (k !== grp(p.it.party, p.it.typeCode) || cR.get(k) !== 1 || cP.get(k) !== 1) return false; const a = new Set(norm(r.description).split(" ").filter((w) => w.length > 1)), b = norm(p.it.description).split(" ").filter((w) => w.length > 1), n = b.filter((w) => a.has(w)).length; return n >= 2 || (n > 0 && n * 2 >= Math.min(a.size, b.length)); });
   const text = (r, it) => ["party", "description", "ref", "typeCode"].some((k) => r[k] && norm(r[k]) !== norm(it[k]));
-  for (const { r, hit } of todo) {
+  for (const { r: r0, hit } of todo) {
+    const r = hit && stageAhead(hit.it, { ...r0, kind }) ? { ...r0, typeCode: hit.it.typeCode, expected: "" } : r0;
     if (!hit) { res.push({ act: "add", r, to: r.amount }); continue; }
     const act = same(r.amount, hit.left) ? (laterDate(r.expected, hit.it.expected) !== String(hit.it.expected || "").slice(0, 10) || text(r, hit.it) ? "date" : "same") : r.amount < hit.left ? "lower" : "raise";
     res.push({ act, r, it: hit.it, from: hit.left, to: r.amount });

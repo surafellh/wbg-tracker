@@ -122,6 +122,7 @@ export function createCash(c0) {
     const k = el.dataset.cfc;
     if (k && k.startsWith("t13imp")) { I.onControl(el); c.render(); return; }
     if (k === "remwho") { REM.onControl(el); return; }
+    if (k === "topown") { TOP.onControl(el); return; }
     if (k === "topunit") { S.scope = el.value; c.render(); return; }
     if (k && k.startsWith("gr")) { GR.onControl(k, el.value, el); return; }
     c.render();
