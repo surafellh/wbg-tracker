@@ -86,6 +86,7 @@ const hasTerm = (b, side, v) => { const a = side === "in" ? b.inLeft : b.outLeft
 export const descType = (party, desc) => {   // a code finance already uses, only where the words are plain
   const t = norm(desc + " " + party);
   if (/\bsalary\b/.test(t)) return "Salary"; if (/with ?hold/.test(t)) return "WHT"; if (/\bpension\b/.test(t)) return "Pension"; if (/income tax/.test(t)) return "Inc Tax"; if (/\bvat\b/.test(t)) return "VAT";
+  if (/\b(rent|rental)\b/.test(t)) return /\bcar\b|vehicle/.test(t) ? "Car Rent" : /show ?room/.test(t) ? "Showroom rent" : /ware ?house/.test(t) ? "Warehouse rent" : /factory/.test(t) ? "Factory rent" : /office/.test(t) ? "Office rent" : "Rent";
   return "";
 };
 

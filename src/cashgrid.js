@@ -5,7 +5,7 @@
 import { num, sum, addDays, weekStart, bankAt, MONTHS } from "./cashcalc.js";
 import { weekPlan, byOrder, remainingOf, originalOf, loggedOf, amountFor, r2, trace, norm, matchTaken, takenOf, MATCHED, ACCEPTED } from "./cashlines.js";
 import * as XL from "./cashxl.js";
-import { STAGES, TOTAL_LOAN, LOST, groupMap, isOwn, isLost, noCollect, inFilter, setFilter, newFilter, catBar, lcStage, lcEarly, lcHere, lcPay, dueOf, rollDate, rightWeek, needsWeek, notPlanned } from "./cashgroups.js";
+import { STAGES, LOST, groupMap, isOwn, isLost, noCollect, inFilter, setFilter, newFilter, catBar, lcStage, lcEarly, lcHere, lcPay, dueOf, rollDate, rightWeek, needsWeek, notPlanned } from "./cashgroups.js";
 import { createCalendar, inWeeks } from "./cashdate.js";
 import { payCat } from "./cashrows.js";
 
@@ -154,7 +154,7 @@ export function createGrid(h) {
     const tab = G.tab, sh = SHEETS[tab], cols = sh.cols(), all = rowsOf(tab), rows = all.slice(0, G.max); G.keys[tab] = rows.map((r) => r.key);
     const n = changed(), us = units(), W = h.writableUnits(), banks = [...new Set([...S.bank, ...S.log].filter((b) => us.includes(b.unit)).map((b) => b.bank).filter(Boolean))].sort(), want = KIND[tab];
     const codes = S.items.filter((i) => i.status === "open" && us.includes(i.unit) && (!want || i.kind === want)).map((i) => `<option value="${esc(i.code)}">${esc(`${i.party || i.description} · ${show(rem(i))} left`)}</option>`).join("");
-    const types = [...new Set(["Transfer", ...S.types.filter((t) => t.active && (!want || t.kind === "both" || t.kind === want)).map((t) => t.code), ...(want === "out" ? [TOTAL_LOAN] : []), ...S.items.filter((i) => !want || i.kind === want).map((i) => i.typeCode)].filter(Boolean))];
+    const types = ["Transfer", ...h.types.names(want)];
     const body = rows.map((vr, ri) => {
       const on = G.sel.has(vr.key), tag = isLine(tab) ? (vr.src ? esc(vr.src.code || "") : "Auto") : ri + 1;
       const grip = tab === "plan" && S.order && vr.src && vr.src.src.left >= 0.5 ? `<span class="xl-grip" draggable="true" data-key="${esc(vr.key)}" title="Drag to move this line up or down" aria-hidden="true">⠿</span>` : "";
@@ -186,7 +186,7 @@ export function createGrid(h) {
     if (G.ask === "part" && one) return partForm(one); if (G.ask === "match" && lone) return matchForm(S.items.find((i) => i.id === lone.id) || lone);
     return `<div class="xl-sel"><b>${what} ticked</b>${line && !closed ? b("g-paid", tab === "ar" ? "Collected in full" : "Paid in full") : ""}${one ? b("g-ask", one.kind === "in" ? "Part collected" : "Part paid", "part") : ""}${lone ? b("g-ask", lone.kind === "in" ? "Match with daily collection" : "Match with daily payment", "match") : ""}
       ${(line && !closed) || tab === "plan" ? `${tab === "plan" && S.order && saved.length ? `<span class="xl-grp"><span class="small muted">Move</span>${b("g-shift", "↑ Up", "up")}${b("g-shift", "↓ Down", "down")}${b("g-shift", "To the top", "top")}</span>` : ""}<span class="xl-grp"><span class="small muted">${early ? "Move later" : "Defer"}</span>${[1, 2, 3, 4].map((k) => b("g-move", k === 1 ? (early ? "1 week" : "Next week") : k + " weeks", String(k))).join("")}</span>` : ""}
-      ${tab === "ar" && saved.length ? `<span class="xl-grp"><label class="small muted" for="grCat">Category</label><select id="grCat" data-cfc="grcat"><option value="">Change to…</option>${catList().map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("")}</select>${saved.every((r) => lcStage(r.src)) ? b("g-cat", "At customs", STAGES[2][2]) + b("g-cat", "In stock", STAGES[3][2]) : ""}${S.groups && !saved.every((r) => isOwn(r.src)) ? (saved.every((r) => isLost(groupMap(S.groups), r.src)) ? b("g-grp", "Collectable again", "") : b("g-grp", LOST, "A")) : ""}</span>` : ""}
+      ${line && saved.length ? `<span class="xl-grp"><label class="small muted" for="grCat">Category</label><select id="grCat" data-cfc="grcat"><option value="">Change to…</option>${catList().map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("")}<option value="+">+ New category</option></select>${saved.every((r) => lcStage(r.src)) ? b("g-cat", "At customs", STAGES[2][2]) + b("g-cat", "In stock", STAGES[3][2]) : ""}${tab === "ar" && S.groups && !saved.every((r) => isOwn(r.src)) ? (saved.every((r) => isLost(groupMap(S.groups), r.src)) ? b("g-grp", "Collectable again", "") : b("g-grp", LOST, "A")) : ""}</span>` : ""}
       ${line && !closed && saved.length ? b("g-plan", "Put in this week's plan") : ""}${tab === "plan" ? b("g-out", "Take out of this week") : ""}${n === 1 && saved.length ? `<button type="button" class="btn small" data-cf="trace" data-id="${esc(saved[0].src.id)}" data-t="${line || tab === "plan" ? "item" : "row"}">History</button>` : ""}${b("g-ask", "Delete, not correct", "del", "danger")}${off}</div>`;
   }
   // ---------- order of the lines: shown at once, saved a moment later, so several moves in a row are one save ----------
@@ -439,14 +439,14 @@ export function createGrid(h) {
       return { ok: true };
     }, label);
   }
-  // the categories to choose from: the LC stages, the ones finance uses, and the two the user asked for
-  const catList = () => { const st = new Set(STAGES.map((s) => s[2])), own = [...new Set(S.items.filter((i) => i.kind === "in" && i.status === "open" && !lcStage(i)).map((i) => i.typeCode).filter(Boolean))].sort(); return [...STAGES.map((s) => [s[2], s[1]]), ...[...new Set(["Invoiced", "Maintenance and advance collection", ...own])].filter((x) => !st.has(x)).map((x) => [x, x])]; };
-  // Change the category of the ticked receivables (saved at once, with undo). LC goods that are now at customs or in stock stay two months ahead until finance gives the week.
+  // the categories to choose from; for receivables the LC stages come first
+  const catList = () => { const k = KIND[G.tab], st = k === "in" ? STAGES : [], got = new Set(st.map((x) => x[2])); return [...st.map((x) => [x[2], x[1]]), ...h.types.names(k).filter((x) => !got.has(x)).map((x) => [x, x])]; };
+  // Change the category of the ticked receivables or payables (saved at once, with undo). LC goods that are now at customs or in stock stay two months ahead until finance gives the week.
   async function setCat(v) {
-    const its = picked().filter((r) => r.src).map((r) => S.items.find((i) => i.id === r.src.id)).filter(Boolean); if (!its.length || !v) return; if (its.some((i) => touched("ar", i.id))) { c.toast("Save or discard your changes to these lines first"); return; } unsel();
+    const its = picked().filter((r) => r.src).map((r) => S.items.find((i) => i.id === r.src.id)).filter(Boolean); if (!its.length || !v) return; if (its.some((i) => touched(G.tab, i.id))) { c.toast("Save or discard your changes to these lines first"); return; } unsel();
     const to = STAGES.find((s) => s[2] === v), near = to && ["customs", "stock"].includes(to[0]), n = `${its.length} line${its.length > 1 ? "s" : ""}`;
     const ok = await h.run(async () => { for (const i of its) { const r = await c.api().saveCfItem(A(), h.itemRow({ ...i, typeCode: v })); if (r && r.error) return r; } return { ok: true }; }, `${n} changed to ${to ? to[1] : v}${near ? ". Now set the expected week" : ""}`);
-    if (ok && G.flt.cats.length) { G.flt.cats = []; c.render(); }
+    const f = G.tab === "ap" ? G.fltPay : G.flt; if (ok && f.cats.length) { f.cats = []; c.render(); }
   }
   // mark the ticked receivables Not collectable, or take the mark off (saved at once, with undo)
   async function setGroup(g) {
@@ -533,7 +533,7 @@ export function createGrid(h) {
     if (k === "grdl") { if (isoOk(v)) DL.day = v; c.render(); return; }
     if (k === "grmon") { if (el.checked) M.on.add(el.dataset.id); else M.on.delete(el.dataset.id); paintFoot(); return; } if (k === "grmoff") { M.off = !!v; paintFoot(); return; }
     if (k === "grsel" || k === "grall") { G.ask = ""; for (const key of k === "grall" ? G.keys[G.tab] : [el.dataset.key]) if (el.checked) G.sel.add(key); else G.sel.delete(key); paintSel(); return; }
-    if (k === "grcat") { setCat(v); return; }
+    if (k === "grcat") { if (v === "+") h.types.show(); else setCat(v); return; }
     unsel(); if (k === "grdate" && isoOk(v)) G.day = v === today() ? "" : v; else if (k === "grunit") S.scope = v; c.render(); }
   const editing = () => { const a = typeof document !== "undefined" && document.activeElement; return !!(a && ((a.dataset && a.dataset.g) || (a.closest && a.closest(".xl-part")))); };
   return { units, render, onAction, onInput, onPaste, onKey, onFocus, onBlur, matchFind, dlPanel, goTo, dropRow, undo, onControl, editing, changed, openTrace, traceView, save, keepPlan, saveWeek, link };
