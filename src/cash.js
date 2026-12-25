@@ -10,6 +10,9 @@ import { createImport } from "./cashimport.js";
 import { createAsk } from "./cashask.js";
 import { createUndo } from "./cashundo.js";
 import { createRemind } from "./cashremind.js";
+import { createDates } from "./cashdates.js";
+import { createRegular } from "./cashregular.js";
+import { useLines } from "./cashgroups.js";
 import { FIN_UNITS_FALLBACK, num, sum } from "./cashcalc.js";
 
 const SHORT = { "wagwago-electric": "Wagwago Trading", trucksload: "TrucksLoad", geez: "Geez", "niyat-consultancy": "Niyat", "wanza-logistics": "Wanza" };
@@ -19,7 +22,8 @@ const TABS = [["top", "This week"], ["enter", "Enter data"]];
 export function createCash(c0) {
   const c = Object.create(c0, { api: { value: () => UN.wrapped() } });   // saves pass the undo recorder
   const { state, esc } = c;
-  const S = (state.cf = { items: [], itemsAll: [], logAll: [], log: [], bank: [], types: [], settings: {}, loaded: 0, view: "top", scope: "all", week: [], notes: null, order: null, groups: null, undos: [], said: false, busy: false, m: null });
+  const S = (state.cf = { items: [], itemsAll: [], logAll: [], log: [], bank: [], types: [], settings: {}, loaded: 0, view: "top", scope: "all", week: [], notes: null, order: null, groups: null, plan: null, fc: null, got: {}, undos: [], said: false, busy: false, m: null });
+  useLines(() => ({ items: S.items, week: S.week }));
   const A = () => c.auth() || {};
   const canSee = () => cashView({ ...A(), roleRaw: A().raw });
   const canWrite = (unit) => cashWrite({ ...A(), roleRaw: A().raw }, unit);
@@ -38,8 +42,8 @@ export function createCash(c0) {
   let subs = [];
   function subscribe() {
     if (!c.db() || subs.length || !canSee()) return;
-    const on = (col, key, order, fn) => c.db().collection(col).orderBy(order).limit(10000).onSnapshot((snap) => { const arr = fn ? fn(snap) : snap.docs.map((d) => ({ id: d.id, ...d.data() })); if (key === "items" || key === "log") { S[key + "All"] = arr; S[key] = arr.filter((x) => !x.deletedAt); } else S[key] = arr; S.loaded++; if (state.tab === "cashflow" && !S.m && !S.busy && !(GR && GR.editing())) c.render(); }, () => { S.loaded++; });
-    subs = [on("cftypes", "types", "sort"), on("cfitems", "items", "createdAt"), on("cfbank", "bank", "day"), on("cflog", "log", "day"), on("cfweek", "week", "week"), on("cfnotes", "notes", "createdAt"), on("cforder", "order", "pos"), on("cfgroups", "groups", "updatedAt"),
+    const on = (col, key, order, fn) => c.db().collection(col).orderBy(order).limit(10000).onSnapshot((snap) => { const arr = fn ? fn(snap) : snap.docs.map((d) => ({ id: d.id, ...d.data() })); S.got[key] = true; if (key === "items" || key === "log") { S[key + "All"] = arr; S[key] = arr.filter((x) => !x.deletedAt); } else S[key] = arr; S.loaded++; if (state.tab === "cashflow" && !S.m && !S.busy && !(GR && GR.editing())) c.render(); }, () => { S.loaded++; });
+    subs = [on("cftypes", "types", "sort"), on("cfitems", "items", "createdAt"), on("cfbank", "bank", "day"), on("cflog", "log", "day"), on("cfweek", "week", "week"), on("cfnotes", "notes", "createdAt"), on("cforder", "order", "pos"), on("cfgroups", "groups", "updatedAt"), on("cfplan", "plan", "month"), on("cfforecast", "fc", "week"),
       on("cfsettings", "settings", "updatedAt", (snap) => Object.fromEntries(snap.docs.map((d) => [d.id, d.data().value])))];
   }
   // Run one or more saves under a lock. fn returns the last api result; the first error stops everything and is shown.
@@ -81,6 +85,7 @@ export function createCash(c0) {
     subscribe();
     const fin = canWrite(); if (!fin) S.view = "top";
     const nav = fin ? `<div class="cf-nav"><div class="cf-tabs">${TABS.map((t) => `<button class="cf-tab${S.view === t[0] ? " on" : ""}" data-cf="view" data-v="${t[0]}">${t[1]}</button>`).join("")}</div></div>` : "";
+    TOP.keepForecast();
     const body = S.view === "enter" ? EN.renderEnter() : TOP.renderTop();
     return `<div class="cf">${undoBar()}${nav}${S.loaded < 6 ? `<div class="small muted cf-pad">Loading…</div>` : ""}${body}</div>`;
   }
@@ -109,6 +114,8 @@ export function createCash(c0) {
     if (x && x.startsWith("g-")) { await GR.onAction(el); return; }
     if (x && x.startsWith("t-imp")) { await I.onAction(el); return; }
     if (x && x.startsWith("rem-")) { await REM.onAction(el); return; }
+    if (x && x.startsWith("dt-")) { await DT.onAction(el); return; }
+    if (x && x.startsWith("reg-")) { await REG.onAction(el); return; }
     if (x && x.startsWith("ask")) { await ASK.onAction(el); return; }
     if (x === "fix") { const d = el.dataset; S.view = "enter"; GR.goTo({ tab: d.t, unit: d.unit, day: d.day, row: d.row ? JSON.parse(d.row) : null }); return; }
     if (x === "view") { S.view = el.dataset.v; c.render(); }
@@ -122,7 +129,7 @@ export function createCash(c0) {
     const k = el.dataset.cfc;
     if (k && k.startsWith("t13imp")) { I.onControl(el); c.render(); return; }
     if (k === "remwho") { REM.onControl(el); return; }
-    if (k === "topown") { TOP.onControl(el); return; }
+    if (k === "topown" || k === "tophist" || k === "topasof") { TOP.onControl(el); return; }
     if (k === "topunit") { S.scope = el.value; c.render(); return; }
     if (k && k.startsWith("gr")) { GR.onControl(k, el.value, el); return; }
     c.render();
@@ -151,6 +158,7 @@ export function createCash(c0) {
   const hh = { S, c, esc, A, plain, money, scopeUnits, writableUnits, allUnits, canWrite, realBank, knownBanks, lastBank, ushort, uname, itemRow, logRow, todayRow, run, undoLast, pushUndo: UN.push, drawModal, closeModal, fx, setOpen, typesEff };
   const ASK = createAsk(hh); hh.ask = ASK;
   const REM = createRemind(hh); hh.remind = REM;
+  const REG = createRegular(hh); hh.regular = REG; const DT = createDates(hh); hh.dates = DT;
   const GR = createGrid(hh);
   hh.grid = GR;
   const T = { imp: null }, I = createImport(hh, T);

@@ -2,7 +2,7 @@
 // Summary = bank balance, payments due, money expected, and the week day by day. The other tabs show each sheet as a report (cashreport.js).
 import { num, sum, etb, addDays, weekStart, bankAt, countsIn, MONTHS, DAYN } from "./cashcalc.js";
 import { weekPlan, byOrder } from "./cashlines.js";
-import { dueOf } from "./cashgroups.js";
+import { dueOf, needsWeek, setFilter } from "./cashgroups.js";
 import { createForecast } from "./cash13.js";
 import { createReport, dayFig as figOf, isXfer, gapByBank } from "./cashreport.js";
 
@@ -12,7 +12,7 @@ const PRI = { High: 0, Normal: 1, Low: 2 };
 
 export function createTop(h) {
   const { S, c, esc } = h, mny = h.money;
-  const T = (S.top = { ws: "", cal: false, cm: "", drill: null, all: {}, tab: "sum", view: "week", day: "", open: "", grp: "", own: false });
+  const T = (S.top = { ws: "", cal: false, cm: "", drill: null, all: {}, tab: "sum", view: "week", day: "", open: "", flt: { view: "yes", cats: [] }, own: false, hist: true, asof: "" });
   const today = () => c.todayIso;
   const wk = () => T.ws || weekStart(today());
   const curWeek = () => weekStart(today());
@@ -26,7 +26,7 @@ export function createTop(h) {
   function planLines(ws) {
     const ord = byOrder(S.order);
     const we = addDays(ws, 6), td = today();
-    return weekPlan({ items: items(), log: S.log, week: S.week, groups: S.groups }, ws, td).map((p) => {
+    return weekPlan({ items: items().concat(h.regular.due(h.scopeUnits(), addDays(ws, 6))), log: S.log, week: S.week, groups: S.groups }, ws, td).map((p) => {
       const days = Math.round((Date.parse(td + "T00:00:00Z") - Date.parse(p.date + "T00:00:00Z")) / 864e5), later = p.date > we;
       const urg = p.left < 0.5 ? { rank: 3, cls: "u3", text: "Done" } : we < td ? { rank: 0, cls: "u0", text: "Not " + (p.it.kind === "in" ? "collected" : "paid") } : p.date < td ? { rank: 0, cls: "u0", text: `Overdue ${days} day${days === 1 ? "" : "s"}` } : p.date === td ? { rank: 1, cls: "u1", text: "Due today" } : { rank: 2, cls: "u2", text: "Due " + (later ? dMini(p.date) : DAYN[(new Date(p.date + "T00:00:00Z").getUTCDay() + 6) % 7]) };
       return { ...p, urg };
@@ -61,7 +61,7 @@ export function createTop(h) {
     const cut = short ? 5 : 15;
     const part = (kind, title, hint, lbl) => {
       const rs = rows.filter((r) => r.it.kind === kind), lf = sum(rs, (r) => r.left), open = !short && T.all[kind], shown = open ? rs : rs.slice(0, cut);
-      const body = shown.map((r) => `<tr><td>${chip(r)}</td><td><b>${esc(r.it.party || r.it.description || "(no name)")}</b>${r.it.priority === "High" ? ' <span class="pill s-bad">High</span>' : ""}<div class="small muted">${esc([r.it.party && r.it.description, r.rolled && "from an earlier week", h.scopeUnits().length > 1 && h.ushort(r.it.unit)].filter(Boolean).join(" · "))}</div></td><td class="small">${esc(dMini(r.date))}</td><td class="num">${mny(r.planned)}</td><td class="num">${mny(r.done)}${r.byBalance > 0.5 ? `<div class="small muted" title="The unit lowered what remains on this line, without a daily entry for it">${esc(h.plain(r.byBalance))} from the balance</div>` : ""}</td><td class="num"><b>${mny(r.left)}</b></td><td class="small">${link("Trace", "item|" + r.it.id, "Who entered it and every payment against it")}</td></tr>`).join("");
+      const body = shown.map((r) => `<tr><td>${chip(r)}</td><td><b>${esc(r.it.party || r.it.description || "(no name)")}</b>${r.it.priority === "High" ? ' <span class="pill s-bad">High</span>' : ""}${needsWeek(r.it, today()) && r.left > 0.5 ? ' <span class="rp-warn small">Date to be updated</span>' : ""}<div class="small muted">${esc([r.it.party && r.it.description, r.it.estimate && "monthly amount, not yet in the payables", r.rolled && "from an earlier week", h.scopeUnits().length > 1 && h.ushort(r.it.unit)].filter(Boolean).join(" · "))}</div></td><td class="small">${esc(dMini(r.date))}</td><td class="num">${mny(r.planned)}</td><td class="num">${mny(r.done)}${r.byBalance > 0.5 ? `<div class="small muted" title="The unit lowered what remains on this line, without a daily entry for it">${esc(h.plain(r.byBalance))} from the balance</div>` : ""}</td><td class="num"><b>${mny(r.left)}</b></td><td class="small">${r.it.estimate ? "" : link("Trace", "item|" + r.it.id, "Who entered it and every payment against it")}</td></tr>`).join("");
       return `<div class="panel" style="margin-bottom:14px"><div class="panel-head"><h2>${title}</h2><span class="small muted">${rs.length ? hint : "Nothing planned for this week"}</span></div>
         ${rs.length ? `<div class="scroll"><table class="cf-table"><thead><tr><th>Urgency</th><th>Who</th><th>Due</th><th class="num">Planned</th><th class="num">${lbl}</th><th class="num">Left</th><th></th></tr></thead><tbody>${body}<tr class="tot"><td colspan="3"><b>Total</b></td><td class="num"><b>${mny(sum(rs, (r) => r.planned), false)}</b></td><td class="num"><b>${mny(sum(rs, (r) => r.done), false)}</b></td><td class="num"><b>${mny(lf, false)}</b></td><td></td></tr></tbody></table></div>
         ${rs.length > cut ? `<div class="pad"><button class="btn small ghost" data-cf="${short ? "top-tab" : "top-all"}" data-d="${short ? "plan" : kind}">${open ? "Show the first " + cut : "Show all " + rs.length}</button></div>` : ""}` : ""}</div>`;
@@ -129,7 +129,7 @@ export function createTop(h) {
     const head = `<div class="cf-stats">${stat("Bank balance", mny(b.closing, false), b.last ? (b.last === today() ? "Today" : `Last reported ${esc(dMini(b.last))}`) : "Not reported yet")}${stat("Payments still due", mny(sum(outs, (r) => r.left), false), `${outs.filter((r) => r.left > 0.5).length} of ${outs.length} lines`)}${stat("Money still expected", mny(sum(ins, (r) => r.left), false), `${ins.filter((r) => r.left > 0.5).length} of ${ins.length} lines`)}</div>`;
     const t = T.tab, d = drillBlock(), body = t === "plan" ? d + planBlock(ws, rows) : t === "col" ? R.entries(ws, "in") : t === "pay" ? R.entries(ws, "out") : t === "bank" ? R.banks(ws) + d + `<div class="panel rp-p">${trend()}</div>` : t === "ar" ? R.open(ws, "in", items()) : t === "ap" ? R.open(ws, "out", items())
       : R.flow(ws) + d + planBlock(ws, rows, true);
-    if (t === "f13") return `${pick ? `<div class="cf-daybar">${pick}</div>` : ""}${R.tabs()}${F13(items())}`;
+    if (t === "f13") return `${pick ? `<div class="cf-daybar">${pick}</div>` : ""}${R.tabs()}${F13.render(items())}`;
     return `${nav}${head}${h.ask.panel()}${R.tabs()}${body}`;
   }
 
@@ -138,10 +138,10 @@ export function createTop(h) {
     if (x === "top-shift") { T.ws = addDays(wk(), 7 * Number(d)); T.drill = null; T.day = ""; } else if (x === "top-week") { T.ws = d || ""; T.drill = null; T.day = ""; } else if (x === "top-drill") { T.drill = T.drill === d ? null : d; if (T.drill) to = ".cf-drill"; }
     else if (x === "top-cal") T.cal = !T.cal; else if (x === "top-cm") T.cm = d; else if (x === "top-pick") { T.ws = weekStart(d) === curWeek() ? "" : weekStart(d); T.day = d; T.drill = null; T.cm = d.slice(0, 7); if (T.view === "day") to = "#rp-" + d; }
     else if (x === "top-tab") { T.tab = d; T.drill = null; T.open = ""; to = ".rp-tabs"; } else if (x === "top-view") { T.view = d; T.day = ""; } else if (x === "top-day") { T.view = "day"; T.day = d; to = "#rp-" + d; } else if (x === "top-open") T.open = T.open === d ? "" : d;
-    else if (x === "top-grp") { T.grp = d; T.open = ""; }
+    else if (x === "top-grp") { setFilter(T.flt, d); T.open = ""; }
     else if (x === "top-close") T.drill = null; else if (x === "top-all") T.all[d] = !T.all[d];
     c.render(); window.scrollTo(0, y); const n = to && document.querySelector(to); if (n) n.scrollIntoView({ block: "nearest" });
   }
-  function onControl(el) { if (el.dataset.cfc === "topown") { T.own = el.checked; T.open = ""; c.render(); } }
-  return { renderTop, onAction, onControl };
+  function onControl(el) { const k = el.dataset.cfc; if (k === "topown") T.own = el.checked; else if (k === "tophist") T.hist = el.checked; else T.asof = el.value; T.open = ""; c.render(); }
+  return { renderTop, onAction, onControl, keepForecast: () => F13.keep() };
 }

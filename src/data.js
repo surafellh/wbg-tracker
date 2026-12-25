@@ -38,6 +38,7 @@ const COLLECTIONS = {
   cfnotes: { table: "cf_notes", map: { unit: "unit_id", topic: "topic", title: "title", day: "day", kind: "kind", body: "body", byName: "by_name", byId: "by_uid", createdAt: "created_at" }, ts: ["createdAt"] },
   cfgroups: { table: "cf_groups", key: "item_id", map: { unit: "unit_id", itemId: "item_id", grp: "grp", updatedBy: "updated_by", updatedAt: "updated_at" }, ts: ["updatedAt"] },
   cforder: { table: "cf_order", key: "item_id", map: { unit: "unit_id", itemId: "item_id", pos: "pos", updatedBy: "updated_by", updatedAt: "updated_at" }, ts: ["updatedAt"] },
+  cfforecast: { table: "cf_forecasts", map: { unit: "unit_id", week: "week", data: "data", madeBy: "made_by", madeAt: "made_at" }, ts: ["madeAt"] },
   cfplan: { table: "cf_plan", map: { unit: "unit_id", month: "month", kind: "kind", section: "section", label: "label", amount: "amount", note: "note", updatedBy: "updated_by", updatedAt: "updated_at" }, ts: ["updatedAt"] },
   cfsettings: { table: "cf_settings", map: { value: "value", updatedAt: "updated_at" }, ts: ["updatedAt"] },
   history: { table: "row_history", map: { tbl: "tbl", rowId: "row_id", op: "op", old: "old_row", at: "changed_at", by: "changed_by" }, ts: ["at"] },
@@ -145,7 +146,7 @@ function createSupabaseData() {
   let roleNow = "", deptOnlyNow = false, viewProfile = null;   // employees read plans through a function that hides other departments; viewProfile is the role Group Strategy is viewing as
   const live = new Map();
   const bump = (table) => (live.get(table) || new Set()).forEach((f) => f());
-  const bumpAll = () => ["plans", "units", "activity", "change_requests", "row_history", "support_requests", "feedback", "corrective_actions", "feedback_replies", "messages", "projects", "cf_types", "cf_items", "cf_bank", "cf_log", "cf_week_lines", "cf_plan", "cf_settings", "cf_notes", "cf_order", "cf_groups"].forEach(bump);
+  const bumpAll = () => ["plans", "units", "activity", "change_requests", "row_history", "support_requests", "feedback", "corrective_actions", "feedback_replies", "messages", "projects", "cf_types", "cf_items", "cf_bank", "cf_log", "cf_week_lines", "cf_plan", "cf_settings", "cf_notes", "cf_order", "cf_groups", "cf_forecasts"].forEach(bump);
 
   const fromRow = (cfg, row) => {
     const doc = {};
@@ -331,6 +332,7 @@ function createSupabaseData() {
     saveCfBank: (auth, row) => rpc("wbg_cf_save_bank", { p_auth: auth, p_row: row }),
     saveCfLog: (auth, row) => rpc("wbg_cf_save_log", { p_auth: auth, p_row: row }),
     saveCfWeek: (auth, row) => rpc("wbg_cf_save_week", { p_auth: auth, p_row: row }),
+    saveCfForecast: (auth, unit, data) => rpc("wbg_cf_save_forecast", { p_auth: auth, p_unit: unit, p_data: data }),
     saveCfPlan: (auth, row) => rpc("wbg_cf_save_plan", { p_auth: auth, p_row: row }),
     saveCfType: (auth, row) => rpc("wbg_cf_save_type", { p_auth: auth, p_row: row }),
     saveCfSetting: (auth, key, value) => rpc("wbg_cf_save_setting", { p_auth: auth, p_key: key, p_value: value }),
@@ -371,9 +373,9 @@ function createSupabaseData() {
 // Local mode: everything lives in this browser. Same rules as the database, for trying the app on localhost.
 // ---------------------------------------------------------------------------
 function createLocalData() {
-  const KEYS = { units: "wbg_local_units", plans: "wbg_local_plans", activity: "wbg_local_activity", requests: "wbg_local_requests", history: "wbg_local_history", support: "wbg_local_support", feedback: "wbg_local_feedback", actions: "wbg_local_actions", replies: "wbg_local_replies", messages: "wbg_local_messages", projects: "wbg_local_projects", cftypes: "wbg_local_cftypes", cfitems: "wbg_local_cfitems", cfbank: "wbg_local_cfbank", cflog: "wbg_local_cflog", cfweek: "wbg_local_cfweek", cfhistory: "wbg_local_cfhistory", cfnotes: "wbg_local_cfnotes", cforder: "wbg_local_cforder", cfgroups: "wbg_local_cfgroups", cfplan: "wbg_local_cfplan", cfsettings: "wbg_local_cfsettings" };
+  const KEYS = { units: "wbg_local_units", plans: "wbg_local_plans", activity: "wbg_local_activity", requests: "wbg_local_requests", history: "wbg_local_history", support: "wbg_local_support", feedback: "wbg_local_feedback", actions: "wbg_local_actions", replies: "wbg_local_replies", messages: "wbg_local_messages", projects: "wbg_local_projects", cftypes: "wbg_local_cftypes", cfitems: "wbg_local_cfitems", cfbank: "wbg_local_cfbank", cflog: "wbg_local_cflog", cfweek: "wbg_local_cfweek", cfhistory: "wbg_local_cfhistory", cfnotes: "wbg_local_cfnotes", cforder: "wbg_local_cforder", cfgroups: "wbg_local_cfgroups", cfforecast: "wbg_local_cfforecast", cfplan: "wbg_local_cfplan", cfsettings: "wbg_local_cfsettings" };
   const DOMAINS = ["wagwagoelectric.com", "geezinstitute.com", "wanzalogistics.com", "niyatconsultancy.com", "niyatconsultnacy.com", "trucksload.net"];
-  const SEEDS = { units: SEED_UNITS, plans: SEED_PLANS, activity: SEED_ACTIVITY, requests: [], history: [], support: SEED_SUPPORT, feedback: [], actions: [], replies: [], messages: [], projects: [], cftypes: DEFAULT_TYPES, cfitems: [], cfbank: [], cflog: [], cfweek: [], cfhistory: [], cfnotes: [], cforder: [], cfgroups: [], cfplan: [], cfsettings: [] };
+  const SEEDS = { units: SEED_UNITS, plans: SEED_PLANS, activity: SEED_ACTIVITY, requests: [], history: [], support: SEED_SUPPORT, feedback: [], actions: [], replies: [], messages: [], projects: [], cftypes: DEFAULT_TYPES, cfitems: [], cfbank: [], cflog: [], cfweek: [], cfhistory: [], cfnotes: [], cforder: [], cfgroups: [], cfforecast: [], cfplan: [], cfsettings: [] };
   const listeners = new Map();
   const getStore = (c) => {
     try {
@@ -754,6 +756,10 @@ function createLocalData() {
       put("cfweek", { note: "", due: "", rolled: false, stmt: "", section: "operating", party: "", description: "", ref: "", currency: "ETB", rate: "", actual: "", remark: "", source: "", ...(old || {}), unit, week, itemId: it ? it.id : "", itemCode: it ? it.code : (old ? old.itemCode : ""), kind: it ? it.kind : row.kind, planned: Number(row.planned) || 0, due: row.due || "", rolled: !!row.rolled, note: row.note || "",
         stmt: row.stmt || "", section: row.section || (it && it.section) || "operating", party: row.party || (it && it.party) || "", description: row.description || (it && it.description) || "", ref: row.ref || (it && it.ref) || "", currency: row.currency || (it && it.currency) || "ETB", rate: row.rate === "" || row.rate == null ? "" : Number(row.rate), remark: row.remark || "", actual: row.actual === "" || row.actual == null ? (old ? old.actual : "") : Number(row.actual), id, createdBy: old ? old.createdBy : name, createdAt: old ? old.createdAt : now, updatedBy: name, updatedAt: now });
       return ok({ id });
+    },
+    saveCfForecast(auth, unit, data) {
+      if (!cfWrite(auth, unit)) return err("not_allowed"); const t = new Date().toISOString().slice(0, 10), week = new Date(Date.parse(t) - ((new Date(t).getUTCDay() + 6) % 7) * 864e5).toISOString().slice(0, 10), id = `${unit}|${week}`;
+      if (!getStore("cfforecast").some((x) => x.id === id)) put("cfforecast", { id, unit, week, data, madeBy: (auth.name || "").trim(), madeAt: new Date().toISOString() }); return ok();
     },
     saveCfPlan(auth, row) {
       const unit = row.unit || ""; if (!unit || !/^\d{4}-\d{2}$/.test(row.month || "") || !["in", "out"].includes(row.kind)) return err("bad_request"); if (!cfWrite(auth, unit)) return err("not_allowed");
