@@ -3,7 +3,7 @@
 // Units work the way they do in Excel: they type what REMAINS (or remove the line). `amountFor` turns that into the stored amount,
 // so a daily entry linked to the line and a balance typed by hand can never subtract the same money twice.
 import { num, sum, addDays, weekStart } from "./cashcalc.js";
-import { isOwn, held, dueOf, stageAhead, weekSet } from "./cashgroups.js";
+import { isOwn, isTotalLoan, held, dueOf, stageAhead, weekSet } from "./cashgroups.js";
 import { regKey, isRegId } from "./cashregular.js";
 
 export const r2 = (x) => Math.round(num(x) * 100) / 100;
@@ -25,7 +25,7 @@ export function weekPlan({ items, log, week, groups }, ws, today) {
   const we = addDays(ws, 6), cur = ws === weekStart(today), out = [], saved = new Map((week || []).filter((w) => w.week === ws && w.itemId).map((w) => [w.itemId, w]));
   const by = new Map(); for (const l of log) if (l.itemId) (by.get(l.itemId) || by.set(l.itemId, []).get(l.itemId)).push(l);
   for (const it of items) {
-    if (isOwn(it)) continue;
+    if (isOwn(it) || isTotalLoan(it)) continue;
     const lg = by.get(it.id) || [], before = sum(lg.filter((l) => l.day < ws), (l) => l.amount), paid = r2(sum(lg.filter((l) => l.day >= ws && l.day <= we), (l) => l.amount));
     const wl = saved.get(it.id), open = !it.status || it.status === "open", date = dueOf(it, open ? today : it.enteredOn || today), start = Math.max(0, r2(num(it.amount) - before));
     const inWeek = date >= ws && date <= we, rolled = cur && !inWeek && date < ws && open && start > 0.5;
@@ -135,7 +135,7 @@ export function compareBalances(rows, items, log, unit, kind) {
   pass((r, p) => { const k = grp(r.party, r.typeCode); if (k !== grp(p.it.party, p.it.typeCode) || cR.get(k) !== 1 || cP.get(k) !== 1) return false; const a = new Set(norm(r.description).split(" ").filter((w) => w.length > 1)), b = norm(p.it.description).split(" ").filter((w) => w.length > 1), n = b.filter((w) => a.has(w)).length; return n >= 2 || (n > 0 && n * 2 >= Math.min(a.size, b.length)); });
   const text = (r, it) => ["party", "description", "ref", "typeCode"].some((k) => r[k] && norm(r[k]) !== norm(it[k]));
   for (const { r: r0, hit } of todo) {
-    const ahead = hit && stageAhead(hit.it, { ...r0, kind }), r = ahead ? { ...r0, typeCode: hit.it.typeCode, expected: "" } : hit && weekSet(hit.it) ? { ...r0, expected: "" } : r0;   // a week that finance set in the app stays
+    const ahead = hit && stageAhead(hit.it, { ...r0, kind }), r = hit && isTotalLoan(hit.it) ? { ...r0, typeCode: hit.it.typeCode, expected: "" } : ahead ? { ...r0, typeCode: hit.it.typeCode, expected: "" } : hit && weekSet(hit.it) ? { ...r0, expected: "" } : r0;   // a week that finance set in the app stays
     if (!hit) { res.push({ act: "add", r, to: r.amount }); continue; }
     const act = same(r.amount, hit.left) ? (laterDate(r.expected, hit.it.expected) !== String(hit.it.expected || "").slice(0, 10) || text(r, hit.it) ? "date" : "same") : r.amount < hit.left ? "lower" : "raise";
     res.push({ act, r, it: hit.it, from: hit.left, to: r.amount });

@@ -15,6 +15,9 @@ export function lcStage(it) {
 }
 export const lcEarly = (it) => ["wait", "open"].includes(lcStage(it)), lcHere = (it) => ["customs", "stock"].includes(lcStage(it));
 export const lcPay = (it) => it.kind === "out" && /^(lc|l c)\b|import obligation/.test(nm(it.typeCode));
+// the whole of a loan: it is owed and stays in the payables, but what is paid is its instalments, so it is in no plan and no forecast
+export const TOTAL_LOAN = "Total loan (not a payment)";
+export const isTotalLoan = (it) => it.kind === "out" && /^total loan/.test(nm(it.typeCode));
 const rank = (it) => STAGES.findIndex((s) => s[0] === lcStage(it));
 // marked further along in the app than in the unit's Excel: the app's stage and date stay
 export const stageAhead = (it, file) => rank(file) >= 0 && rank(it) >= 2 && rank(it) > rank(file);
@@ -51,7 +54,7 @@ export const isLost = (map, it) => map.get(it.id) === "A";
 export const LOST = "Not collectable";
 export const noCollect = (map, it) => isOwn(it) || isLost(map, it);
 // why a line cannot be put in a weekly plan ("" = it can)
-export const notPlanned = (it, map) => (isOwn(it) ? "sister companies and related parties are not planned" : lcEarly(it) ? "LC goods are not here yet. Mark it at customs or in stock first" : isLost(map, it) ? "it is marked Not collectable" : "");
+export const notPlanned = (it, map) => (isTotalLoan(it) ? "it is the total of a loan. Plan its instalment instead" : isOwn(it) ? "sister companies and related parties are not planned" : lcEarly(it) ? "LC goods are not here yet. Mark it at customs or in stock first" : isLost(map, it) ? "it is marked Not collectable" : "");
 
 export const catOf = (it) => { const s = STAGES.find((x) => x[0] === lcStage(it)); return s ? s[1] : String(it.typeCode || "").trim() || "No category"; };
 // The filter: first Collectable / Not collectable / Everything, then any number of categories in it (none pressed = all of them). st = { view, cats }
