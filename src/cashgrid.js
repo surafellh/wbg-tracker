@@ -5,7 +5,7 @@
 import { num, sum, addDays, weekStart, bankAt, MONTHS } from "./cashcalc.js";
 import { weekPlan, byOrder, remainingOf, originalOf, loggedOf, amountFor, r2, trace, norm, matchTaken, takenOf, MATCHED, ACCEPTED } from "./cashlines.js";
 import * as XL from "./cashxl.js";
-import { STAGES, LOST, groupMap, isOwn, isLost, noCollect, inFilter, setFilter, catBar, lcStage, lcEarly, lcHere, lcPay, dueOf, rollDate, rightWeek, needsWeek, notPlanned } from "./cashgroups.js";
+import { STAGES, TOTAL_LOAN, LOST, groupMap, isOwn, isLost, noCollect, inFilter, setFilter, catBar, lcStage, lcEarly, lcHere, lcPay, dueOf, rollDate, rightWeek, needsWeek, notPlanned } from "./cashgroups.js";
 import { createCalendar, inWeeks } from "./cashdate.js";
 
 const isoOk = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s + "T00:00:00Z")) && new Date(s + "T00:00:00Z").toISOString().slice(0, 10) === s;
@@ -153,7 +153,7 @@ export function createGrid(h) {
     const tab = G.tab, sh = SHEETS[tab], cols = sh.cols(), all = rowsOf(tab), rows = all.slice(0, G.max); G.keys[tab] = rows.map((r) => r.key);
     const n = changed(), us = units(), W = h.writableUnits(), banks = [...new Set([...S.bank, ...S.log].filter((b) => us.includes(b.unit)).map((b) => b.bank).filter(Boolean))].sort(), want = KIND[tab];
     const codes = S.items.filter((i) => i.status === "open" && us.includes(i.unit) && (!want || i.kind === want)).map((i) => `<option value="${esc(i.code)}">${esc(`${i.party || i.description} · ${show(rem(i))} left`)}</option>`).join("");
-    const types = [...new Set(["Transfer", ...S.types.filter((t) => t.active && (!want || t.kind === "both" || t.kind === want)).map((t) => t.code), ...S.items.filter((i) => !want || i.kind === want).map((i) => i.typeCode)].filter(Boolean))];
+    const types = [...new Set(["Transfer", ...S.types.filter((t) => t.active && (!want || t.kind === "both" || t.kind === want)).map((t) => t.code), ...(want === "out" ? [TOTAL_LOAN] : []), ...S.items.filter((i) => !want || i.kind === want).map((i) => i.typeCode)].filter(Boolean))];
     const body = rows.map((vr, ri) => {
       const on = G.sel.has(vr.key), tag = isLine(tab) ? (vr.src ? esc(vr.src.code || "") : "Auto") : ri + 1;
       const grip = tab === "plan" && S.order && vr.src && vr.src.src.left >= 0.5 ? `<span class="xl-grip" draggable="true" data-key="${esc(vr.key)}" title="Drag to move this line up or down" aria-hidden="true">⠿</span>` : "";

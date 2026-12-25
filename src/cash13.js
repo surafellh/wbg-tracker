@@ -4,7 +4,7 @@
 // The rows are those of finance's 13-week workbook, and the minimum balance is the one in the Parameters sheet of finance's daily file.
 import { num, sum, etb, addDays, weekStart, bankAt, MONTHS } from "./cashcalc.js";
 import { weekPlan, remainingOf, r2 } from "./cashlines.js";
-import { isOwn, lcStage, lcEarly, lcHere, lcPay, needsWeek, dueOf, groupMap, isLost } from "./cashgroups.js";
+import { isOwn, isTotalLoan, lcStage, lcEarly, lcHere, lcPay, needsWeek, dueOf, groupMap, isLost } from "./cashgroups.js";
 import { kindOf } from "./cashregular.js";
 import { dayFig, isXfer } from "./cashreport.js";
 
@@ -23,10 +23,11 @@ export function rowOf(it) {
 
 // o: { items (with the estimates of salaries), log, week, bank, groups, units, today, own }
 export function forecast(o) {
-  const w1 = weekStart(o.today), at = groupMap(o.groups), blank = () => Array(WEEKS + 1).fill(0), rows = Object.fromEntries(ROWS.map((r) => [r[1], { v: blank(), lines: [] }])), out = { lost: 0, own: 0 };
+  const w1 = weekStart(o.today), at = groupMap(o.groups), blank = () => Array(WEEKS + 1).fill(0), rows = Object.fromEntries(ROWS.map((r) => [r[1], { v: blank(), lines: [] }])), out = { lost: 0, own: 0, loan: 0 };
   const extra = o.items.filter((i) => i.row === "open"), items = o.items.filter((i) => i.row !== "open" && o.units.includes(i.unit) && (!i.status || i.status === "open")), plan = new Map(weekPlan({ ...o, items }, w1, o.today).map((p) => [p.it.id, p])), off = new Set((o.week || []).filter((w) => w.week === w1 && w.itemId).map((w) => w.itemId));
   for (const it of items) {
     const left = remainingOf(it, o.log); if (left < 0.5) continue;
+    if (isTotalLoan(it)) { out.loan += left; continue; }
     if (isOwn(it) && !o.own) { out.own += left; continue; } if (isLost(at, it)) { out.lost += left; continue; }
     const p = plan.get(it.id), v = blank(), due = dueOf(it, o.today), k0 = Math.max(0, Math.floor((Date.parse(weekStart(due)) - Date.parse(w1)) / 6048e5));
     // this week as the weekly plan has it; what the plan leaves for later goes to the week it is due, next week at the earliest
@@ -46,8 +47,8 @@ export function finish(f) {
 // what is kept of a forecast, and several units' kept forecasts put together again
 export const pack = (f) => ({ v: 1, w1: f.w1, open: r2(f.open), bankDay: f.bankDay, left: f.left, rows: Object.fromEntries(Object.entries(f.rows).filter(([, r]) => r.lines.length).map(([k, r]) => [k, { v: r.v.map(r2), lines: r.lines.map((l) => ({ ...l, v: l.v.map(r2) })) }])) });
 export function unpack(list) {
-  const rows = Object.fromEntries(ROWS.map((r) => [r[1], { v: Array(WEEKS + 1).fill(0), lines: [] }])), left = { lost: 0, own: 0 };
-  for (const d of list) { for (const [k, r] of Object.entries(d.rows || {})) if (rows[k]) { r.v.forEach((x, i) => { rows[k].v[i] += num(x); }); rows[k].lines.push(...r.lines); } left.lost += num(d.left && d.left.lost); left.own += num(d.left && d.left.own); }
+  const rows = Object.fromEntries(ROWS.map((r) => [r[1], { v: Array(WEEKS + 1).fill(0), lines: [] }])), left = { lost: 0, own: 0, loan: 0 };
+  for (const d of list) { for (const [k, r] of Object.entries(d.rows || {})) if (rows[k]) { r.v.forEach((x, i) => { rows[k].v[i] += num(x); }); rows[k].lines.push(...r.lines); } left.lost += num(d.left && d.left.lost); left.own += num(d.left && d.left.own); left.loan += num(d.left && d.left.loan); }
   return finish({ w1: list[0].w1, rows, open: sum(list, (d) => d.open), bankDay: list.reduce((m, d) => (d.bankDay > m ? d.bankDay : m), ""), left });
 }
 
@@ -85,7 +86,7 @@ export function createForecast(h, T) {
         (on ? r.lines.map((l) => `<tr class="rp-sub"><td>${esc(l.name || "(no name)")}<div class="small muted">${[l.what && esc(l.what), units.length > 1 && esc(h.ushort(l.unit)), note(l, key)].filter(Boolean).join(" · ")}</div></td>${H.map(() => cell("", " act")).join("")}${C.map((_, i) => cell(mny(l.v[i]))).join("")}<td class="n t">${mny(tot(l.v))}</td>${cell(mny(l.v[WEEKS]))}</tr>`).join("") : ""); }).join("");
     const gap = H.some((a) => Math.abs(a.gap) >= 1000) ? `<tr class="gap"><td>Not explained<div class="small muted">The bank moved, no entry says why</div></td>${H.map((a) => cell(mny(a.gap), " act")).join("")}${C.map(() => cell("")).join("")}<td class="n t"></td><td class="n"></td></tr>` : "";
     const stat = (k, v, s, bad) => `<div class="cf-stat"><div class="k">${k}</div><div class="v num${bad ? " neg" : ""}">${v}</div><div class="small muted">${s}</div></div>`, wk = (x) => `Week ${x.k}, ${dM(x.start)} – ${dM(x.end)}`;
-    const outs = [f.left.lost > 0.5 && `${mny(f.left.lost, false)} marked Not collectable`, f.left.own > 0.5 && `${mny(f.left.own, false)} from sister companies and related parties`].filter(Boolean).join(" and ");
+    const outs = [f.left.lost > 0.5 && `${mny(f.left.lost, false)} marked Not collectable`, f.left.own > 0.5 && `${mny(f.left.own, false)} from sister companies and related parties`, f.left.loan > 0.5 && `${mny(f.left.loan, false)} total of loans, whose instalments are counted instead`].filter(Boolean).join("; ");
     const ask = Object.values(f.rows).flatMap((r) => r.lines).filter((l) => l.ask), few = units.filter((u) => !S.bank.some((b) => b.unit === u) && Object.values(f.rows).some((r) => r.lines.some((l) => l.unit === u)));
     const made = old && old.map((x) => String(x.madeAt).slice(0, 10)).sort()[0], sel = weeks.length ? `<label class="small">Show <select data-cfc="topasof" aria-label="Which forecast"><option value="">the forecast now</option>${weeks.map((w) => `<option value="${w}" ${w === T.asof ? "selected" : ""}>as it was in the week of ${dM(w)} ${w.slice(0, 4)}</option>`).join("")}</select></label>` : "";
     return `<div class="cf-stats">${stat(old ? "Bank then" : "Bank now", mny(C[0].open, false), f.bankDay ? `Last reported ${dM(f.bankDay)}` : "Not reported yet", C[0].open < 0)}${stat("Lowest balance", mny(f.low.close, false), wk(f.low), f.low.close < 0)}${stat("Money runs out", f.firstShort ? wk(f.firstShort).split(",")[0] : "Not in 13 weeks", f.firstShort ? `${dM(f.firstShort.start)} – ${dM(f.firstShort.end)}` : "", !!f.firstShort)}${stat("Balance after 13 weeks", mny(end.close, false), dM(end.end), end.close < 0)}</div>
