@@ -1,7 +1,7 @@
 // What a line's category means for the plan. The category column of the units' Excel is used as it is.
 //  - Sister companies and related parties count as not collectable: never in a weekly plan, and out of the collectable view and its total. Any other line can be marked Not collectable by hand (stored as group A).
 //  - LC goods that are not here yet: the money comes only after the goods do. The ones planned first are two months ahead of the current week, the next ones a week later, and so on; they roll on by themselves and are not in a weekly plan.
-//    One that finance moves further than that stays where it was put.
+//    One that finance moves in the app stays where it was put.
 //  - LC goods at customs or in stock: finance says in which week the money is expected. Until then, or when that week has passed, the line is held two months ahead and finance is asked for the week.
 //  - LC payments: finance is asked to confirm the week, because the dates in the Excel follow an old as-of date.
 import { num, sum, weekStart, addDays, dateOf } from "./cashcalc.js";
@@ -22,24 +22,25 @@ export const stageAhead = (it, file) => rank(file) >= 0 && rank(it) >= 2 && rank
 // The lines and week plans in use, given once by cash.js: where one LC line falls depends on the others.
 let src = () => ({ items: [], week: [] }), memo = {};
 export const useLines = (f) => { src = f; memo = {}; };
-export const WEEK_SET = "Week set";
-const setIds = () => { const w = src().week; if (memo.w !== w) { memo.w = w; memo.set = new Set((w || []).filter((x) => x.note === WEEK_SET && x.itemId && num(x.planned) > 0.5).map((x) => x.itemId + "|" + x.week)); } return memo.set; };
+export const WEEK_SET = "Week set", MOVED = "Moved here";   // notes on a week plan row: finance gave the week / finance moved LC goods that are not here yet
+const setIds = () => { const w = src().week; if (memo.w !== w) { memo.w = w; const of = (f) => new Set((w || []).filter((x) => x.itemId && f(x)).map((x) => x.itemId + "|" + x.week)); memo.set = of((x) => x.note === WEEK_SET && num(x.planned) > 0.5); memo.moved = of((x) => x.note === MOVED); } return memo; };
+const inWeek = (s, it) => !!it.expected && s.has(it.id + "|" + weekStart(String(it.expected).slice(0, 10)));
 // finance said in the app which week this line is for, and the line still has that week
-export const weekSet = (it) => !!it.expected && setIds().has(it.id + "|" + weekStart(String(it.expected).slice(0, 10)));
+export const weekSet = (it) => inWeek(lcEarly(it) ? setIds().moved : setIds().set, it);
 export const rightWeek = (it, today) => weekSet(it) && weekStart(String(it.expected).slice(0, 10)) >= weekStart(today);
 export const needsWeek = (it, today) => open(it) && (lcHere(it) || lcPay(it)) && !rightWeek(it, today);
 
 // two months after the Monday of this week
 export function rollDate(today) { const [y, m, d] = weekStart(today).split("-").map(Number), last = new Date(Date.UTC(y, m + 2, 0)).getUTCDate(); return new Date(Date.UTC(y, m + 1, Math.min(d, last))).toISOString().slice(0, 10); }
 function slots(today) {
-  const list = src().items; if (memo.items === list && memo.today === today) return memo.slot; const r = rollDate(today), by = new Map(), slot = new Map();
-  for (const it of list) if (lcEarly(it) && open(it)) { const d = dateOf(it, today); if (d < r) (by.get(it.unit) || by.set(it.unit, []).get(it.unit)).push([weekStart(d), it.id]); }
-  for (const l of by.values()) { const weeks = [...new Set(l.map((x) => x[0]))].sort(); for (const [w, id] of l) slot.set(id, addDays(r, 7 * weeks.indexOf(w))); }
-  memo.items = list; memo.today = today; memo.slot = slot; return slot;
+  const list = src().items, wk = src().week; if (memo.items === list && memo.today === today && memo.sw === wk) return memo.slot; const r = rollDate(today), by = new Map(), slot = new Map();
+  for (const it of list) if (lcEarly(it) && open(it)) { const d = dateOf(it, today); if (!(weekSet(it) && d >= r)) (by.get(it.unit) || by.set(it.unit, []).get(it.unit)).push([weekStart(d), it.id, d]); }
+  for (const l of by.values()) { const weeks = [...new Set(l.map((x) => x[0]))].sort(); const at = new Map(); let next = r; for (const w of weeks) { const own = l.filter((x) => x[0] === w).map((x) => x[2]).sort()[0], d = own > next ? own : next; at.set(w, d); next = addDays(d, 7); } for (const [w, id] of l) slot.set(id, at.get(w)); }
+  memo.items = list; memo.sw = wk; memo.today = today; memo.slot = slot; return slot;
 }
 export function dueOf(it, today) {
   const d = dateOf(it, today); if (!open(it)) return d;
-  if (lcEarly(it)) { const r = rollDate(today); return d >= r ? d : slots(today).get(it.id) || r; }
+  if (lcEarly(it)) { const r = rollDate(today); return weekSet(it) && d >= r ? d : slots(today).get(it.id) || (d > r ? d : r); }
   return lcHere(it) && !rightWeek(it, today) ? rollDate(today) : d;
 }
 // not in a weekly plan for now

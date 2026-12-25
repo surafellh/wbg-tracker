@@ -1,6 +1,6 @@
 // "Which week?": the lines whose week finance still has to give (LC goods in stock or at customs, LC payments with a date from the old Excel), and the monthly salaries that are due.
 import { num, sum, addDays, weekStart, MONTHS } from "./cashcalc.js";
-import { needsWeek, lcHere, isLost, groupMap, dueOf, WEEK_SET } from "./cashgroups.js";
+import { needsWeek, lcHere, isLost, groupMap, dueOf, lcEarly, WEEK_SET, MOVED } from "./cashgroups.js";
 import { remainingOf, r2 } from "./cashlines.js";
 const dM = (iso) => { const [, m, d] = String(iso).slice(0, 10).split("-").map(Number); return `${d} ${MONTHS[m - 1]}`; };
 export const waiting = (S, units, today) => { const gm = groupMap(S.groups); return S.items.filter((i) => units.includes(i.unit) && needsWeek(i, today) && !isLost(gm, i) && remainingOf(i, S.log) > 0.5).sort((a, b) => lcHere(b) - lcHere(a) || dueOf(a, today).localeCompare(dueOf(b, today))); };
@@ -10,7 +10,8 @@ export function createDates(h) {
   // Give a line its week: the date, the plan of that week, and nothing planned any more in the other weeks from now on. Finished weeks keep what they planned.
   async function setWeek(it, due) {
     const cur = weekStart(today()), w = weekStart(due), left = remainingOf(it, S.log);
-    for (const x of S.week.filter((q) => q.itemId === it.id && q.week >= cur && q.week !== w && num(q.planned) > 0.5)) { const paid = sum(S.log.filter((l) => l.itemId === it.id && l.day >= x.week && l.day <= addDays(x.week, 6)), (l) => l.amount); const r = await h.grid.saveWeek({ ...it, expected: due }, x.week, paid, ""); if (r && r.error) return r; }
+    for (const x of S.week.filter((q) => q.itemId === it.id && q.week >= cur && q.week !== w && (num(q.planned) > 0.5 || q.note === MOVED))) { const paid = sum(S.log.filter((l) => l.itemId === it.id && l.day >= x.week && l.day <= addDays(x.week, 6)), (l) => l.amount); const r = await h.grid.saveWeek({ ...it, expected: due }, x.week, paid, ""); if (r && r.error) return r; }
+    if (lcEarly(it)) return h.grid.saveWeek({ ...it, expected: due }, w, 0, MOVED);   // not a plan, only where finance put it
     const paid = sum(S.log.filter((l) => l.itemId === it.id && l.day >= w && l.day <= addDays(w, 6)), (l) => l.amount);
     return h.grid.saveWeek({ ...it, expected: due }, w, r2(left + paid), WEEK_SET);
   }

@@ -365,7 +365,7 @@ export function createGrid(h) {
           if ((!old || moved) && S.bank.some((b) => b.unit === unit && b.bank === bank && b.day === d)) { bad(j, "bank", `${row}: ${bank} already has a balance for ${dFull(d)}. Change that row instead`); continue; }
           built.push({ j, save: async () => { const r = await c.api().saveCfBank(A(), rowNew); if (r && r.error) return r; return moved ? c.api().deleteCf(A(), "cf_bank", old.id) : r; } });
         } else if (isLine(tab)) {
-          const left = old && g("left") === "" ? 0 : n("left"), dt = "expected" in (G.edits[tab][key] || {}), still = tab === "ar" && lcEarly({ kind: "in", typeCode: g("typeCode") }), due = old && !dt ? String(old.expected || "").slice(0, 10) : toIso(g("expected")), week = dt && due && (lcPay({ kind: KIND[tab], typeCode: g("typeCode") }) || lcHere({ kind: KIND[tab], typeCode: g("typeCode") }));
+          const left = old && g("left") === "" ? 0 : n("left"), dt = "expected" in (G.edits[tab][key] || {}), still = tab === "ar" && lcEarly({ kind: "in", typeCode: g("typeCode") }), due = old && !dt ? String(old.expected || "").slice(0, 10) : toIso(g("expected")), week = dt && due && [lcPay, lcHere, lcEarly].some((f) => f({ kind: KIND[tab], typeCode: g("typeCode") }));
           if (week && isoOk(due) && due < weekStart(today())) { bad(j, "expected", `${row}: that week has passed. Give this week or a later one`); continue; }
           if (old && dt && still && due && isoOk(due) && due < rollDate(today())) { bad(j, "expected", `${row}: these LC goods are not here yet, so the money stays two months ahead. Mark the line at customs or in stock first, then bring the date closer`); continue; }
           if (!g("party")) { bad(j, "party", `${row}: write the name`); continue; }
