@@ -1,7 +1,9 @@
 // Cash flow, "This week": the one page for top management. Nothing is typed here; it reads the sheets the units fill in (Enter data).
 // Summary = bank balance, payments due, money expected, and the week day by day. The other tabs show each sheet as a report (cashreport.js).
-import { num, sum, etb, addDays, weekStart, bankAt, dateOf, countsIn, MONTHS, DAYN } from "./cashcalc.js";
+import { num, sum, etb, addDays, weekStart, bankAt, countsIn, MONTHS, DAYN } from "./cashcalc.js";
 import { weekPlan, byOrder } from "./cashlines.js";
+import { dueOf } from "./cashgroups.js";
+import { createForecast } from "./cash13.js";
 import { createReport, dayFig as figOf, isXfer, gapByBank } from "./cashreport.js";
 
 const dMini = (iso) => { if (!iso) return ""; const [, m, d] = String(iso).slice(0, 10).split("-").map(Number); return `${d} ${MONTHS[m - 1]}`; };
@@ -10,7 +12,7 @@ const PRI = { High: 0, Normal: 1, Low: 2 };
 
 export function createTop(h) {
   const { S, c, esc } = h, mny = h.money;
-  const T = (S.top = { ws: "", cal: false, cm: "", drill: null, all: {}, tab: "sum", view: "week", day: "", open: "", grp: "" });
+  const T = (S.top = { ws: "", cal: false, cm: "", drill: null, all: {}, tab: "sum", view: "week", day: "", open: "", grp: "", own: false });
   const today = () => c.todayIso;
   const wk = () => T.ws || weekStart(today());
   const curWeek = () => weekStart(today());
@@ -18,7 +20,7 @@ export function createTop(h) {
   // ---------- figures ----------
   const items = () => S.items.filter((it) => h.scopeUnits().includes(it.unit) && countsIn(it, h.typesEff(), false));
   const logOf = (it) => S.log.filter((l) => l.itemId === it.id);
-  const dateFor = (it) => dateOf(it, it.status && it.status !== "open" ? it.enteredOn || today() : today());
+  const dateFor = (it) => dueOf(it, it.status && it.status !== "open" ? it.enteredOn || today() : today());
 
   // The lines of one week (the rules are in cashlines.js), with how urgent each one is.
   function planLines(ws) {
@@ -40,7 +42,7 @@ export function createTop(h) {
     return { day, last: at.reduce((m, b) => (b.day > m ? b.day : m), ""), has, closing, banks: reported ? rows : [] };
   }
 
-  const R = createReport(h, T, dateFor);
+  const R = createReport(h, T, dateFor), F13 = createForecast(h, T);
 
   // ---------- screen ----------
   const chip = (r) => `<span class="cf13-chip ${r.urg.cls}">${esc(r.urg.text)}</span>`;
@@ -127,6 +129,7 @@ export function createTop(h) {
     const head = `<div class="cf-stats">${stat("Bank balance", mny(b.closing, false), b.last ? (b.last === today() ? "Today" : `Last reported ${esc(dMini(b.last))}`) : "Not reported yet")}${stat("Payments still due", mny(sum(outs, (r) => r.left), false), `${outs.filter((r) => r.left > 0.5).length} of ${outs.length} lines`)}${stat("Money still expected", mny(sum(ins, (r) => r.left), false), `${ins.filter((r) => r.left > 0.5).length} of ${ins.length} lines`)}</div>`;
     const t = T.tab, d = drillBlock(), body = t === "plan" ? d + planBlock(ws, rows) : t === "col" ? R.entries(ws, "in") : t === "pay" ? R.entries(ws, "out") : t === "bank" ? R.banks(ws) + d + `<div class="panel rp-p">${trend()}</div>` : t === "ar" ? R.open(ws, "in", items()) : t === "ap" ? R.open(ws, "out", items())
       : R.flow(ws) + d + planBlock(ws, rows, true);
+    if (t === "f13") return `${pick ? `<div class="cf-daybar">${pick}</div>` : ""}${R.tabs()}${F13(items())}`;
     return `${nav}${head}${h.ask.panel()}${R.tabs()}${body}`;
   }
 
@@ -139,5 +142,6 @@ export function createTop(h) {
     else if (x === "top-close") T.drill = null; else if (x === "top-all") T.all[d] = !T.all[d];
     c.render(); window.scrollTo(0, y); const n = to && document.querySelector(to); if (n) n.scrollIntoView({ block: "nearest" });
   }
-  return { renderTop, onAction };
+  function onControl(el) { if (el.dataset.cfc === "topown") { T.own = el.checked; T.open = ""; c.render(); } }
+  return { renderTop, onAction, onControl };
 }
